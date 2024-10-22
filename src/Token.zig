@@ -1,0 +1,100 @@
+const std = @import("std");
+
+kind: Kind,
+span: Span,
+
+pub const Span = struct {
+    start: usize,
+    end: usize,
+};
+
+pub const Kind = enum {
+    end_of_file,
+    lit_number,
+    lit_string,
+    identifier,
+    // single character
+    op_add,
+    op_sub,
+    op_mul,
+    op_div,
+    op_lt, // also used for inheritance
+    op_gt,
+    op_assign,
+    op_not,
+    op_dot,
+    punct_comma,
+    punct_semicolon,
+    paren_open,
+    paren_close,
+    brace_open,
+    brace_close,
+    // two characters
+    op_le,
+    op_ge,
+    op_eq,
+    op_ne,
+    // keywords
+    keyword_and,
+    keyword_class,
+    keyword_else,
+    keyword_false,
+    keyword_for,
+    keyword_fun,
+    keyword_if,
+    keyword_nil,
+    keyword_or,
+    keyword_print,
+    keyword_return,
+    keyword_super,
+    keyword_this,
+    keyword_true,
+    keyword_var,
+    keyword_while,
+
+    pub fn name(this: Kind) []const u8 {
+        return switch (this) {
+            .end_of_file => "end of file",
+            .lit_number => "number",
+            .lit_string => "string",
+            .identifier => "identifier",
+            .op_add => "\"+\"",
+            .op_sub => "\"-\"",
+            .op_mul => "\"*\"",
+            .op_div => "\"/\"",
+            .op_lt => "\"<\"",
+            .op_gt => "\">\"",
+            .op_assign => "\"=\"",
+            .op_not => "\"!\"",
+            .op_dot => "\".\"",
+            .punct_comma => "\",\"",
+            .punct_semicolon => "\";\"",
+            .paren_open => "\"(\"",
+            .paren_close => "\")\"",
+            .brace_open => "\"{\"",
+            .brace_close => "\"}\"",
+            .op_le => "\"<=\"",
+            .op_ge => "\">=\"",
+            .op_eq => "\"==\"",
+            .op_ne => "\"!=\"",
+            .keyword_and => "\"and\"",
+            .keyword_class => "\"class\"",
+            .keyword_else => "\"else\"",
+            .keyword_false => "\"false\"",
+            .keyword_for => "\"for\"",
+            .keyword_fun => "\"fun\"",
+            .keyword_if => "\"if\"",
+            .keyword_nil => "\"nil\"",
+            .keyword_or => "\"or\"",
+            .keyword_print => "\"print\"",
+            .keyword_return => "\"return\"",
+            .keyword_super => "\"super\"",
+            .keyword_this => "\"this\"",
+            .keyword_true => "\"true\"",
+            .keyword_var => "\"var\"",
+            .keyword_while => "\"while\"",
+        };
+    }
+};
+
+pub const KindSet = std.EnumSet(Kind);
