@@ -3,6 +3,14 @@ end: usize,
 
 const This = @This();
 
+pub fn initNull() This {
+    return .{ .start = 1, .end = 0 };
+}
+
+pub fn isNull(this: This) bool {
+    return this.start > this.end;
+}
+
 pub fn join(a: This, b: This) This {
     return .{
         .start = @min(a.start, b.start),
