@@ -1,4 +1,5 @@
 const std = @import("std");
+const GenericRef = @import("Ref.zig").Ref;
 
 pub fn LinkedArrayList(T: type) type {
     return struct {
@@ -74,26 +75,9 @@ pub fn LinkedArrayList(T: type) type {
             };
         }
 
-        pub const Ref = struct {
-            // starts at 1
-            index: usize,
+        pub const Ref = GenericRef(T);
 
-            pub fn asOptional(this: Ref) OptionalRef {
-                return .{ .index_or_zero = this.index };
-            }
-        };
-
-        pub const OptionalRef = struct {
-            index_or_zero: usize,
-
-            pub fn initNull() OptionalRef {
-                return .{ .index_or_zero = 0 };
-            }
-
-            pub fn isNull(this: OptionalRef) bool {
-                return this.index_or_zero == 0;
-            }
-        };
+        pub const OptionalRef = Ref.Optional;
 
         pub const ListStart = struct {
             start_or_zero: usize,
