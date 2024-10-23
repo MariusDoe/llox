@@ -310,22 +310,27 @@ fn parseExpression(this: *Parser) Error!AST.Node {
 
 fn parseAssignment(this: *Parser) !AST.Node {
     const lhs = try this.parseOr();
-    const can_assign = switch (lhs) {
-        .leaf_identifier, .expr_dot => true,
-        else => false,
-    };
-    if (try this.peekKind() != .op_assign) {
+    if (try this.nextIf(.op_assign)) |_| {
+        const rhs = try this.add(try this.parseAssignment());
+        return switch (lhs) {
+            .leaf_identifier => |identifier| .{
+                .expr_assign_identifier = .{
+                    .lhs = identifier,
+                    .rhs = rhs,
+                },
+            },
+            .expr_dot => |dot| .{
+                .expr_assign_dot = .{
+                    .object = dot.lhs,
+                    .property = dot.rhs,
+                    .rhs = rhs,
+                },
+            },
+            else => return ParseError.cannot_assign,
+        };
+    } else {
         return lhs;
     }
-    if (!can_assign) {
-        return ParseError.cannot_assign;
-    }
-    try this.skip();
-    const rhs = try this.parseAssignment();
-    return .{ .expr_assignment = .{
-        .lhs = try this.add(lhs),
-        .rhs = try this.add(rhs),
-    } };
 }
 
 fn parseBinary(

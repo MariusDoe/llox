@@ -208,7 +208,8 @@ pub const Node = union(enum) {
     stmt_return: Unary,
     stmt_print: Unary,
     stmt_block: Block,
-    expr_assignment: Binary,
+    expr_assign_identifier: AssignIdentifier,
+    expr_assign_dot: AssignDot,
     expr_or: Binary,
     expr_and: Binary,
     expr_eq: Binary,
@@ -283,6 +284,17 @@ pub const While = struct {
 
 pub const Binary = struct {
     lhs: NodeRef,
+    rhs: NodeRef,
+};
+
+pub const AssignIdentifier = struct {
+    lhs: Identifier,
+    rhs: NodeRef,
+};
+
+pub const AssignDot = struct {
+    object: NodeRef,
+    property: Identifier,
     rhs: NodeRef,
 };
 
