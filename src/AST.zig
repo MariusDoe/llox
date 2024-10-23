@@ -3,28 +3,32 @@ const Token = @import("Token.zig");
 const LinkedArrayList = @import("LinkedArrayList.zig").LinkedArrayList;
 
 pub const Tree = struct {
-    pub const Nodes = LinkedArrayList(Node);
+    pub const Statements = LinkedArrayList(Statement);
+    pub const Expressions = LinkedArrayList(Expression);
     pub const Methods = LinkedArrayList(Function);
     pub const Parameters = LinkedArrayList(Identifier);
 
     source: []const u8,
-    nodes: Nodes,
+    statements: Statements,
+    expressions: Expressions,
     methods: Methods,
     parameters: Parameters,
-    program: Nodes.ListStart,
+    program: Statements.ListStart,
 
     pub fn init(source: []const u8, allocator: std.mem.Allocator) Tree {
         return .{
             .source = source,
-            .nodes = Nodes.init(allocator),
+            .statements = Statements.init(allocator),
+            .expressions = Expressions.init(allocator),
             .methods = Methods.init(allocator),
             .parameters = Parameters.init(allocator),
-            .program = Nodes.ListStart.initEmpty(),
+            .program = Statements.ListStart.initEmpty(),
         };
     }
 
     pub fn deinit(this: Tree) void {
-        this.nodes.deinit();
+        this.statements.deinit();
+        this.expressions.deinit();
         this.methods.deinit();
         this.parameters.deinit();
     }
@@ -49,8 +53,8 @@ pub const Tree = struct {
             pub fn print(this: *This, value: anytype) anyerror!void {
                 const T = @TypeOf(value);
                 inline for (
-                    .{ Nodes, Methods, Parameters },
-                    .{ this.tree.nodes, this.tree.methods, this.tree.parameters },
+                    .{ Statements, Expressions, Methods, Parameters },
+                    .{ this.tree.statements, this.tree.expressions, this.tree.methods, this.tree.parameters },
                 ) |List, list| {
                     if (T == List.Ref) {
                         try this.print(list.at(value));
@@ -195,10 +199,12 @@ pub const Tree = struct {
     }
 };
 
-pub const NodeRef = Tree.Nodes.Ref;
-pub const OptionalNodeRef = Tree.Nodes.OptionalRef;
+pub const StatementRef = Tree.Statements.Ref;
+pub const OptionalStatementRef = Tree.Statements.OptionalRef;
+pub const ExpressionRef = Tree.Expressions.Ref;
+pub const OptionalExpressionRef = Tree.Expressions.OptionalRef;
 
-pub const Node = union(enum) {
+pub const Statement = union(enum) {
     decl_class: Class,
     decl_function: Function,
     decl_variable: Variable,
@@ -208,6 +214,10 @@ pub const Node = union(enum) {
     stmt_return: Unary,
     stmt_print: Unary,
     stmt_block: Block,
+    stmt_expression: ExpressionRef,
+};
+
+pub const Expression = union(enum) {
     expr_assign_identifier: AssignIdentifier,
     expr_assign_dot: AssignDot,
     expr_or: Binary,
@@ -242,10 +252,10 @@ pub const Class = struct {
 };
 
 pub const Block = struct {
-    statements: Tree.Nodes.ListStart,
+    statements: Tree.Statements.ListStart,
 
     pub fn initEmpty() Block {
-        return .{ .statements = Tree.Nodes.ListStart.initEmpty() };
+        return .{ .statements = Tree.Statements.ListStart.initEmpty() };
     }
 
     pub fn isEmpty(self: Block) bool {
@@ -261,55 +271,55 @@ pub const Function = struct {
 
 pub const Variable = struct {
     lhs: Identifier,
-    rhs: OptionalNodeRef,
+    rhs: OptionalExpressionRef,
 };
 
 pub const For = struct {
-    initialization: OptionalNodeRef,
-    condition: OptionalNodeRef,
-    advancement: OptionalNodeRef,
-    body: NodeRef,
+    initialization: OptionalStatementRef,
+    condition: OptionalExpressionRef,
+    advancement: OptionalExpressionRef,
+    body: StatementRef,
 };
 
 pub const If = struct {
-    condition: NodeRef,
-    true_body: NodeRef,
-    false_body: OptionalNodeRef,
+    condition: ExpressionRef,
+    true_body: StatementRef,
+    false_body: OptionalStatementRef,
 };
 
 pub const While = struct {
-    condition: NodeRef,
-    body: NodeRef,
+    condition: ExpressionRef,
+    body: StatementRef,
 };
 
 pub const Binary = struct {
-    lhs: NodeRef,
-    rhs: NodeRef,
+    lhs: ExpressionRef,
+    rhs: ExpressionRef,
 };
 
 pub const AssignIdentifier = struct {
     lhs: Identifier,
-    rhs: NodeRef,
+    rhs: ExpressionRef,
 };
 
 pub const AssignDot = struct {
-    object: NodeRef,
+    object: ExpressionRef,
     property: Identifier,
-    rhs: NodeRef,
+    rhs: ExpressionRef,
 };
 
 pub const Call = struct {
-    lhs: NodeRef,
-    arguments: Tree.Nodes.ListStart,
+    lhs: ExpressionRef,
+    arguments: Tree.Expressions.ListStart,
 };
 
 pub const Dot = struct {
-    lhs: NodeRef,
+    lhs: ExpressionRef,
     rhs: Identifier,
 };
 
 pub const Unary = struct {
-    rhs: NodeRef,
+    rhs: ExpressionRef,
 };
 
 pub const Identifier = struct {

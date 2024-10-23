@@ -80,8 +80,8 @@ fn printParseErrorMessage(this: *Parser, err: ParseError, path: []u8, writer: an
     }
 }
 
-fn parseDeclarations(this: *Parser) Error!AST.Tree.Nodes.ListStart {
-    var list = AST.Tree.Nodes.newListBuilder();
+fn parseDeclarations(this: *Parser) Error!AST.Tree.Statements.ListStart {
+    var list = AST.Tree.Statements.newListBuilder();
     while (true) {
         const declaration = this.parseDeclaration() catch |err| {
             if (err == ParseError.expected_declaration) {
@@ -90,12 +90,12 @@ fn parseDeclarations(this: *Parser) Error!AST.Tree.Nodes.ListStart {
                 return err;
             }
         };
-        try this.tree.nodes.appendTo(&list, declaration);
+        try this.tree.statements.appendTo(&list, declaration);
     }
     return list.start;
 }
 
-fn parseDeclaration(this: *Parser) !AST.Node {
+fn parseDeclaration(this: *Parser) !AST.Statement {
     return switch (try this.peekKind()) {
         .keyword_class => try this.parseClass(),
         .keyword_fun => try this.parseFunction(),
@@ -110,7 +110,7 @@ fn parseDeclaration(this: *Parser) !AST.Node {
     };
 }
 
-fn parseClass(this: *Parser) !AST.Node {
+fn parseClass(this: *Parser) !AST.Statement {
     _ = try this.expect(.keyword_class);
     const name = try this.parseIdentifier();
     const super_class = if (try this.nextIf(.op_lt)) |_|
@@ -167,19 +167,19 @@ fn parseParameters(this: *Parser) !AST.Tree.Parameters.ListStart {
     return list.start;
 }
 
-fn parseFunction(this: *Parser) !AST.Node {
+fn parseFunction(this: *Parser) !AST.Statement {
     _ = try this.expect(.keyword_fun);
     const function = try this.parseMethod();
     return .{ .decl_function = function };
 }
 
-fn parseVariable(this: *Parser) !AST.Node {
+fn parseVariable(this: *Parser) !AST.Statement {
     _ = try this.expect(.keyword_var);
     const name = try this.parseIdentifier();
-    var rhs = AST.OptionalNodeRef.initNull();
+    var rhs = AST.OptionalExpressionRef.initNull();
     if (try this.nextIf(.op_assign)) |_| {
         const expression = try this.parseExpression();
-        rhs = (try this.add(expression)).asOptional();
+        rhs = (try this.addExpression(expression)).asOptional();
     }
     _ = try this.expect(.punct_semicolon);
     return .{ .decl_variable = .{
@@ -188,7 +188,7 @@ fn parseVariable(this: *Parser) !AST.Node {
     } };
 }
 
-fn parseStatement(this: *Parser) Error!AST.Node {
+fn parseStatement(this: *Parser) Error!AST.Statement {
     return switch (try this.peekKind()) {
         .brace_open => .{ .stmt_block = try this.parseBlock() },
         .keyword_for => try this.parseFor(),
@@ -196,16 +196,12 @@ fn parseStatement(this: *Parser) Error!AST.Node {
         .keyword_print => try this.parsePrint(),
         .keyword_return => try this.parseReturn(),
         .keyword_while => try this.parseWhile(),
-        else => {
-            const expression = this.parseExpression() catch |err| {
-                if (err == ParseError.expected_expression) {
-                    return ParseError.expected_statement;
-                } else {
-                    return err;
-                }
-            };
-            _ = try this.expect(.punct_semicolon);
-            return expression;
+        else => this.parseExpressionStatement() catch |err| {
+            if (err == ParseError.expected_expression) {
+                return ParseError.expected_statement;
+            } else {
+                return err;
+            }
         },
     };
 }
@@ -217,14 +213,14 @@ fn parseBlock(this: *Parser) !AST.Block {
     return .{ .statements = list };
 }
 
-fn parseFor(this: *Parser) !AST.Node {
+fn parseFor(this: *Parser) !AST.Statement {
     _ = try this.expect(.keyword_for);
     _ = try this.expect(.paren_open);
     const initialization = try this.parseForInitialization();
     const condition = try this.parseForCondition();
     const advancement = try this.parseForAdvancement();
     _ = try this.expect(.paren_close);
-    const body = try this.add(try this.parseStatement());
+    const body = try this.addStatement(try this.parseStatement());
     return .{ .stmt_for = .{
         .initialization = initialization,
         .condition = condition,
@@ -233,44 +229,43 @@ fn parseFor(this: *Parser) !AST.Node {
     } };
 }
 
-fn parseForInitialization(this: *Parser) !AST.OptionalNodeRef {
+fn parseForInitialization(this: *Parser) !AST.OptionalStatementRef {
     if (try this.nextIf(.punct_semicolon)) |_| {
-        return AST.OptionalNodeRef.initNull();
+        return AST.OptionalStatementRef.initNull();
     }
     if (try this.peekIf(.keyword_var)) |_| {
         const variable = try this.parseVariable();
-        return (try this.add(variable)).asOptional();
+        return (try this.addStatement(variable)).asOptional();
     }
-    const expression = try this.parseExpression();
-    _ = try this.expect(.punct_semicolon);
-    return (try this.add(expression)).asOptional();
+    const expression = try this.parseExpressionStatement();
+    return (try this.addStatement(expression)).asOptional();
 }
 
-fn parseForCondition(this: *Parser) !AST.OptionalNodeRef {
+fn parseForCondition(this: *Parser) !AST.OptionalExpressionRef {
     if (try this.nextIf(.punct_semicolon)) |_| {
-        return AST.OptionalNodeRef.initNull();
+        return AST.OptionalExpressionRef.initNull();
     }
     const expression = try this.parseExpression();
     _ = try this.expect(.punct_semicolon);
-    return (try this.add(expression)).asOptional();
+    return (try this.addExpression(expression)).asOptional();
 }
 
-fn parseForAdvancement(this: *Parser) !AST.OptionalNodeRef {
+fn parseForAdvancement(this: *Parser) !AST.OptionalExpressionRef {
     if (try this.peekKind() == .paren_close) {
-        return AST.OptionalNodeRef.initNull();
+        return AST.OptionalExpressionRef.initNull();
     }
     const expression = try this.parseExpression();
-    return (try this.add(expression)).asOptional();
+    return (try this.addExpression(expression)).asOptional();
 }
 
-fn parseIf(this: *Parser) !AST.Node {
+fn parseIf(this: *Parser) !AST.Statement {
     _ = try this.expect(.keyword_if);
     _ = try this.expect(.paren_open);
-    const condition = try this.add(try this.parseExpression());
-    const true_body = try this.add(try this.parseStatement());
-    var false_body = AST.OptionalNodeRef.initNull();
+    const condition = try this.addExpression(try this.parseExpression());
+    const true_body = try this.addStatement(try this.parseStatement());
+    var false_body = AST.OptionalStatementRef.initNull();
     if (try this.nextIf(.keyword_else)) |_| {
-        false_body = (try this.add(try this.parseStatement())).asOptional();
+        false_body = (try this.addStatement(try this.parseStatement())).asOptional();
     }
     return .{ .stmt_if = .{
         .condition = condition,
@@ -279,39 +274,45 @@ fn parseIf(this: *Parser) !AST.Node {
     } };
 }
 
-fn parsePrint(this: *Parser) !AST.Node {
+fn parsePrint(this: *Parser) !AST.Statement {
     _ = try this.expect(.keyword_print);
-    const rhs = try this.add(try this.parseExpression());
+    const rhs = try this.addExpression(try this.parseExpression());
     _ = try this.expect(.punct_semicolon);
     return .{ .stmt_print = .{ .rhs = rhs } };
 }
 
-fn parseReturn(this: *Parser) !AST.Node {
+fn parseReturn(this: *Parser) !AST.Statement {
     _ = try this.expect(.keyword_return);
-    const rhs = try this.add(try this.parseExpression());
+    const rhs = try this.addExpression(try this.parseExpression());
     _ = try this.expect(.punct_semicolon);
     return .{ .stmt_return = .{ .rhs = rhs } };
 }
 
-fn parseWhile(this: *Parser) !AST.Node {
+fn parseWhile(this: *Parser) !AST.Statement {
     _ = try this.expect(.keyword_while);
     _ = try this.expect(.paren_open);
-    const condition = try this.add(try this.parseExpression());
-    const body = try this.add(try this.parseStatement());
+    const condition = try this.addExpression(try this.parseExpression());
+    const body = try this.addStatement(try this.parseStatement());
     return .{ .stmt_while = .{
         .condition = condition,
         .body = body,
     } };
 }
 
-fn parseExpression(this: *Parser) Error!AST.Node {
+fn parseExpressionStatement(this: *Parser) !AST.Statement {
+    const expression = try this.parseExpression();
+    _ = try this.expect(.punct_semicolon);
+    return .{ .stmt_expression = try this.addExpression(expression) };
+}
+
+fn parseExpression(this: *Parser) Error!AST.Expression {
     return try this.parseAssignment();
 }
 
-fn parseAssignment(this: *Parser) !AST.Node {
+fn parseAssignment(this: *Parser) !AST.Expression {
     const lhs = try this.parseOr();
     if (try this.nextIf(.op_assign)) |_| {
-        const rhs = try this.add(try this.parseAssignment());
+        const rhs = try this.addExpression(try this.parseAssignment());
         return switch (lhs) {
             .leaf_identifier => |identifier| .{
                 .expr_assign_identifier = .{
@@ -336,13 +337,13 @@ fn parseAssignment(this: *Parser) !AST.Node {
 fn parseBinary(
     this: *Parser,
     kinds: []const Token.Kind,
-    lower: fn (parser: *Parser) Error!AST.Node,
-    join: fn (kind: Token.Kind, binary: AST.Binary) AST.Node,
-) !AST.Node {
+    lower: fn (parser: *Parser) Error!AST.Expression,
+    join: fn (kind: Token.Kind, binary: AST.Binary) AST.Expression,
+) !AST.Expression {
     var current = try lower(this);
     while (try this.nextIfOneOf(kinds)) |operator| {
-        const rhs = try this.add(try lower(this));
-        const lhs = try this.add(current);
+        const rhs = try this.addExpression(try lower(this));
+        const lhs = try this.addExpression(current);
         current = join(operator.kind, .{
             .lhs = lhs,
             .rhs = rhs,
@@ -351,37 +352,37 @@ fn parseBinary(
     return current;
 }
 
-fn parseOr(this: *Parser) !AST.Node {
+fn parseOr(this: *Parser) !AST.Expression {
     return this.parseBinary(&.{.keyword_or}, parseAnd, joinOr);
 }
 
-fn joinOr(operator: Token.Kind, binary: AST.Binary) AST.Node {
+fn joinOr(operator: Token.Kind, binary: AST.Binary) AST.Expression {
     _ = operator;
     return .{ .expr_or = binary };
 }
 
-fn parseAnd(this: *Parser) !AST.Node {
+fn parseAnd(this: *Parser) !AST.Expression {
     return parseBinary(this, &.{.keyword_and}, parseEquality, joinAnd);
 }
 
-fn joinAnd(operator: Token.Kind, binary: AST.Binary) AST.Node {
+fn joinAnd(operator: Token.Kind, binary: AST.Binary) AST.Expression {
     _ = operator;
     return .{ .expr_and = binary };
 }
 
-fn parseEquality(this: *Parser) !AST.Node {
+fn parseEquality(this: *Parser) !AST.Expression {
     return parseBinary(this, &.{ .op_eq, .op_ne }, parseComparison, joinEquality);
 }
 
-fn joinEquality(operator: Token.Kind, binary: AST.Binary) AST.Node {
+fn joinEquality(operator: Token.Kind, binary: AST.Binary) AST.Expression {
     return if (operator == .op_eq) .{ .expr_eq = binary } else .{ .expr_ne = binary };
 }
 
-fn parseComparison(this: *Parser) !AST.Node {
+fn parseComparison(this: *Parser) !AST.Expression {
     return parseBinary(this, &.{ .op_gt, .op_ge, .op_lt, .op_le }, parseSum, joinComparison);
 }
 
-fn joinComparison(operator: Token.Kind, binary: AST.Binary) AST.Node {
+fn joinComparison(operator: Token.Kind, binary: AST.Binary) AST.Expression {
     return switch (operator) {
         .op_gt => .{ .expr_gt = binary },
         .op_ge => .{ .expr_ge = binary },
@@ -391,36 +392,36 @@ fn joinComparison(operator: Token.Kind, binary: AST.Binary) AST.Node {
     };
 }
 
-fn parseSum(this: *Parser) !AST.Node {
+fn parseSum(this: *Parser) !AST.Expression {
     return parseBinary(this, &.{ .op_add, .op_sub }, parseProduct, joinSum);
 }
 
-fn joinSum(operator: Token.Kind, binary: AST.Binary) AST.Node {
+fn joinSum(operator: Token.Kind, binary: AST.Binary) AST.Expression {
     return if (operator == .op_add) .{ .expr_add = binary } else .{ .expr_sub = binary };
 }
 
-fn parseProduct(this: *Parser) !AST.Node {
+fn parseProduct(this: *Parser) !AST.Expression {
     return parseBinary(this, &.{ .op_mul, .op_div }, parseUnary, joinProduct);
 }
 
-fn joinProduct(operator: Token.Kind, binary: AST.Binary) AST.Node {
+fn joinProduct(operator: Token.Kind, binary: AST.Binary) AST.Expression {
     return if (operator == .op_mul) .{ .expr_mul = binary } else .{ .expr_div = binary };
 }
 
-fn parseUnary(this: *Parser) !AST.Node {
+fn parseUnary(this: *Parser) !AST.Expression {
     if (try this.nextIfOneOf(&.{ .op_not, .op_sub })) |operator| {
         const inner = try this.parseUnary();
-        const rhs = try this.add(inner);
+        const rhs = try this.addExpression(inner);
         const unary = .{ .rhs = rhs };
         return if (operator.kind == .op_not) .{ .expr_not = unary } else .{ .expr_neg = unary };
     }
     return try this.parseDotCallChain();
 }
 
-fn parseDotCallChain(this: *Parser) !AST.Node {
+fn parseDotCallChain(this: *Parser) !AST.Expression {
     var current = try this.parsePrimary();
     while (try this.peekIfOneOf(&.{ .paren_open, .op_dot })) |token| {
-        const lhs = try this.add(current);
+        const lhs = try this.addExpression(current);
         current = if (token.kind == .paren_open)
             try this.parseCallAfter(lhs)
         else
@@ -429,7 +430,7 @@ fn parseDotCallChain(this: *Parser) !AST.Node {
     return current;
 }
 
-fn parseCallAfter(this: *Parser, lhs: AST.NodeRef) !AST.Node {
+fn parseCallAfter(this: *Parser, lhs: AST.ExpressionRef) !AST.Expression {
     const arguments = try this.parseArguments();
     return .{ .expr_call = .{
         .lhs = lhs,
@@ -437,15 +438,15 @@ fn parseCallAfter(this: *Parser, lhs: AST.NodeRef) !AST.Node {
     } };
 }
 
-fn parseArguments(this: *Parser) !AST.Tree.Nodes.ListStart {
+fn parseArguments(this: *Parser) !AST.Tree.Expressions.ListStart {
     _ = try this.expect(.paren_open);
-    var list = AST.Tree.Nodes.newListBuilder();
+    var list = AST.Tree.Expressions.newListBuilder();
     if (try this.nextIf(.paren_close)) |_| {
         return list.start;
     }
     while (true) {
         const argument = try this.parseExpression();
-        try this.tree.nodes.appendTo(&list, argument);
+        try this.tree.expressions.appendTo(&list, argument);
         const next = try this.expectOneOf(&.{ .punct_comma, .paren_close });
         if (next.kind == .paren_close) {
             break;
@@ -454,15 +455,15 @@ fn parseArguments(this: *Parser) !AST.Tree.Nodes.ListStart {
     return list.start;
 }
 
-fn parseDotAfter(this: *Parser, lhs: AST.NodeRef) !AST.Node {
+fn parseDotAfter(this: *Parser, lhs: AST.ExpressionRef) !AST.Expression {
     _ = try this.expect(.op_dot);
     const rhs = try this.parseIdentifier();
     return .{ .expr_dot = .{ .lhs = lhs, .rhs = rhs } };
 }
 
-fn parsePrimary(this: *Parser) !AST.Node {
+fn parsePrimary(this: *Parser) !AST.Expression {
     const token = try this.tokenizer.peek();
-    const node: AST.Node = switch (token.kind) {
+    const expression: AST.Expression = switch (token.kind) {
         .identifier => return .{ .leaf_identifier = try this.parseIdentifier() },
         .keyword_false => .{ .leaf_boolean = .{ .value = false } },
         .keyword_nil => .{ .leaf_nil = void{} },
@@ -475,17 +476,17 @@ fn parsePrimary(this: *Parser) !AST.Node {
         else => return ParseError.expected_expression,
     };
     try this.skip();
-    return node;
+    return expression;
 }
 
-fn parseSuper(this: *Parser) !AST.Node {
+fn parseSuper(this: *Parser) !AST.Expression {
     _ = try this.expect(.keyword_super);
     _ = try this.expect(.op_dot);
     const rhs = try this.parseIdentifier();
     return .{ .leaf_super = .{ .rhs = rhs } };
 }
 
-fn parseNumber(this: *Parser) !AST.Node {
+fn parseNumber(this: *Parser) !AST.Expression {
     const span = (try this.expect(.lit_number)).span;
     const source = this.tokenizer.source;
     var index = span.start;
@@ -505,7 +506,7 @@ fn parseNumber(this: *Parser) !AST.Node {
     return .{ .leaf_number = .{ .value = value } };
 }
 
-fn parseParen(this: *Parser) !AST.Node {
+fn parseParen(this: *Parser) !AST.Expression {
     _ = try this.expect(.paren_open);
     const expression = try this.parseExpression();
     _ = try this.expect(.paren_close);
@@ -533,8 +534,12 @@ fn skip(this: *Parser) !void {
     _ = try this.tokenizer.next();
 }
 
-fn add(this: *Parser, node: AST.Node) !AST.NodeRef {
-    return try this.tree.nodes.add(node);
+fn addStatement(this: *Parser, statement: AST.Statement) !AST.StatementRef {
+    return try this.tree.statements.add(statement);
+}
+
+fn addExpression(this: *Parser, expression: AST.Expression) !AST.ExpressionRef {
+    return try this.tree.expressions.add(expression);
 }
 
 fn singleKind(kind: Token.Kind) Token.KindSet {
