@@ -1,12 +1,8 @@
 const std = @import("std");
+const Span = @import("Span.zig");
 
 kind: Kind,
 span: Span,
-
-pub const Span = struct {
-    start: usize,
-    end: usize,
-};
 
 pub const Kind = enum {
     end_of_file,

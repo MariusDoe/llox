@@ -1,4 +1,5 @@
 const std = @import("std");
+const Span = @import("Span.zig");
 const Token = @import("Token.zig");
 const LinkedArrayList = @import("LinkedArrayList.zig").LinkedArrayList;
 
@@ -345,10 +346,14 @@ pub const Number = struct {
 };
 
 pub const String = struct {
-    span: Token.Span,
+    span: Span,
+
+    pub fn valueSpan(this: String) Span {
+        return this.span.inset(1);
+    }
 
     pub fn get(this: String, source: []const u8) []const u8 {
-        return source[this.span.start + 1 .. this.span.end - 1];
+        return this.valueSpan().get(source);
     }
 };
 

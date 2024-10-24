@@ -1,4 +1,5 @@
 const std = @import("std");
+const Span = @import("Span.zig");
 const Token = @import("Token.zig");
 
 source: []const u8,
@@ -171,15 +172,15 @@ fn parseWord(this: *Tokenizer) ?Token {
     return .{ .kind = kind, .span = this.spanFrom(start) };
 }
 
-fn emptySpan(this: *Tokenizer) Token.Span {
+fn emptySpan(this: *Tokenizer) Span {
     return .{ .start = this.index, .end = this.index };
 }
 
-fn spanFrom(this: *Tokenizer, start: usize) Token.Span {
+fn spanFrom(this: *Tokenizer, start: usize) Span {
     return .{ .start = start, .end = this.index };
 }
 
-fn advanceBy(this: *Tokenizer, distance: usize) Token.Span {
+fn advanceBy(this: *Tokenizer, distance: usize) Span {
     const start = this.index;
     this.index += distance;
     return this.spanFrom(start);

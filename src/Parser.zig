@@ -1,5 +1,6 @@
 const std = @import("std");
 const AST = @import("AST.zig");
+const Span = @import("Span.zig");
 const Token = @import("Token.zig");
 const Tokenizer = @import("Tokenizer.zig");
 
@@ -518,7 +519,7 @@ fn parseIdentifier(this: *Parser) !AST.Identifier {
     return this.lookupIdentifier(name.span);
 }
 
-fn lookupIdentifier(this: *Parser, span: Token.Span) !AST.Identifier {
+fn lookupIdentifier(this: *Parser, span: Span) !AST.Identifier {
     const name = this.tokenizer.source[span.start..span.end];
     const result = try this.identifiers.getOrPutValue(name, this.identifiers.count() + 1);
     const id = result.value_ptr.*;
