@@ -30,22 +30,12 @@ pub fn LinkedArrayList(T: type) type {
             return .{ .index = this.array.items.len };
         }
 
-        pub fn newListBuilder() ListBuilder {
+        pub fn newListBuilder(this: *This) ListBuilder {
             return .{
+                .list = this,
                 .start = ListStart.initEmpty(),
                 .end = OptionalRef.initNull(),
             };
-        }
-
-        pub fn appendTo(this: *This, list: *ListBuilder, value: T) !void {
-            const index = (try this.add(value)).index;
-            if (this.getElement(list.end.index_or_zero)) |element| {
-                element.next.index_or_zero = index;
-            }
-            list.end.index_or_zero = index;
-            if (list.start.start_or_zero == 0) {
-                list.start.start_or_zero = index;
-            }
         }
 
         fn elementAt(this: This, index: usize) *Element {
@@ -92,8 +82,20 @@ pub fn LinkedArrayList(T: type) type {
         };
 
         pub const ListBuilder = struct {
+            list: *This,
             start: ListStart,
             end: OptionalRef,
+
+            pub fn append(this: *ListBuilder, value: T) !void {
+                const index = (try this.list.add(value)).index;
+                if (this.list.getElement(this.end.index_or_zero)) |element| {
+                    element.next.index_or_zero = index;
+                }
+                this.end.index_or_zero = index;
+                if (this.start.start_or_zero == 0) {
+                    this.start.start_or_zero = index;
+                }
+            }
         };
 
         const ListIterator = struct {

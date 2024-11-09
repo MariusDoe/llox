@@ -82,7 +82,7 @@ fn printParseErrorMessage(this: *Parser, err: ParseError, path: []u8, writer: an
 }
 
 fn parseDeclarations(this: *Parser) Error!AST.Tree.Statements.ListStart {
-    var list = AST.Tree.Statements.newListBuilder();
+    var list = this.tree.statements.newListBuilder();
     while (true) {
         const declaration = this.parseDeclaration() catch |err| {
             if (err == ParseError.expected_declaration) {
@@ -91,7 +91,7 @@ fn parseDeclarations(this: *Parser) Error!AST.Tree.Statements.ListStart {
                 return err;
             }
         };
-        try this.tree.statements.appendTo(&list, declaration);
+        try list.append(declaration);
     }
     return list.start;
 }
@@ -128,10 +128,10 @@ fn parseClass(this: *Parser) !AST.Statement {
 
 fn parseMethods(this: *Parser) !AST.Tree.Methods.ListStart {
     _ = try this.expect(.brace_open);
-    var list = AST.Tree.Methods.newListBuilder();
+    var list = this.tree.methods.newListBuilder();
     while (try this.peekKind() == .identifier) {
         const function = try this.parseMethod();
-        try this.tree.methods.appendTo(&list, function);
+        try list.append(function);
     }
     _ = try this.expect(.brace_close);
     return list.start;
@@ -150,7 +150,7 @@ fn parseMethod(this: *Parser) !AST.Function {
 
 fn parseParameters(this: *Parser) !AST.Tree.Parameters.ListStart {
     _ = try this.expect(.paren_open);
-    var list = AST.Tree.Parameters.newListBuilder();
+    var list = this.tree.parameters.newListBuilder();
     var first = true;
     while (true) {
         const name = try this.expectOneOf(if (first) &.{ .identifier, .paren_close } else &.{.identifier});
@@ -159,7 +159,7 @@ fn parseParameters(this: *Parser) !AST.Tree.Parameters.ListStart {
             break;
         }
         const parameter = try this.lookupIdentifier(name.span);
-        try this.tree.parameters.appendTo(&list, parameter);
+        try list.append(parameter);
         const next = try this.expectOneOf(&.{ .punct_comma, .paren_close });
         if (next.kind == .paren_close) {
             break;
@@ -441,13 +441,13 @@ fn parseCallAfter(this: *Parser, lhs: AST.ExpressionRef) !AST.Expression {
 
 fn parseArguments(this: *Parser) !AST.Tree.Expressions.ListStart {
     _ = try this.expect(.paren_open);
-    var list = AST.Tree.Expressions.newListBuilder();
+    var list = this.tree.expressions.newListBuilder();
     if (try this.nextIf(.paren_close)) |_| {
         return list.start;
     }
     while (true) {
         const argument = try this.parseExpression();
-        try this.tree.expressions.appendTo(&list, argument);
+        try list.append(argument);
         const next = try this.expectOneOf(&.{ .punct_comma, .paren_close });
         if (next.kind == .paren_close) {
             break;
