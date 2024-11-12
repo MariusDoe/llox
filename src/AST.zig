@@ -210,7 +210,7 @@ pub const Statement = union(enum) {
     stmt_if: If,
     stmt_for: For,
     stmt_while: While,
-    stmt_return: Unary,
+    stmt_return: Return,
     stmt_print: Unary,
     stmt_block: Block,
     stmt_expression: ExpressionRef,
@@ -289,6 +289,10 @@ pub const If = struct {
 pub const While = struct {
     condition: ExpressionRef,
     body: StatementRef,
+};
+
+pub const Return = struct {
+    rhs: ExpressionRef.Optional,
 };
 
 pub const Binary = struct {

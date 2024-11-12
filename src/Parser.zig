@@ -284,9 +284,12 @@ fn parsePrint(this: *Parser) !AST.Statement {
 
 fn parseReturn(this: *Parser) !AST.Statement {
     _ = try this.expect(.keyword_return);
+    if (try this.nextIf(.punct_semicolon)) |_| {
+        return .{ .stmt_return = .{ .rhs = AST.ExpressionRef.Optional.initNull() } };
+    }
     const rhs = try this.addExpression(try this.parseExpression());
     _ = try this.expect(.punct_semicolon);
-    return .{ .stmt_return = .{ .rhs = rhs } };
+    return .{ .stmt_return = .{ .rhs = rhs.asOptional() } };
 }
 
 fn parseWhile(this: *Parser) !AST.Statement {
