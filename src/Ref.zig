@@ -17,6 +17,14 @@ pub fn Ref(T: type) type {
             pub fn isNull(this: Optional) bool {
                 return this.index_or_zero == 0;
             }
+
+            pub fn asNullable(this: Optional) ?This {
+                if (this.isNull()) {
+                    return null;
+                } else {
+                    return .{ .index = this.index_or_zero };
+                }
+            }
         };
 
         pub fn asOptional(this: This) Optional {

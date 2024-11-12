@@ -34,75 +34,77 @@ pub fn LinkedArrayList(T: type) type {
             return .{
                 .list = this,
                 .start = ListStart.initEmpty(),
-                .end = Ref.Optional.initNull(),
+                .last = Ref.Optional.initNull(),
             };
         }
 
-        fn elementAt(this: This, index: usize) *Element {
-            return &this.array.items[index - 1];
+        fn elementAt(this: This, ref: Ref) *Element {
+            return &this.array.items[ref.index - 1];
         }
 
-        fn getElement(this: This, index: usize) ?*Element {
-            if (index == 0) {
-                return null;
-            }
-            return this.elementAt(index);
+        fn getElement(this: This, ref: Ref.Optional) ?*Element {
+            return this.elementAt(ref.asNullable() orelse return null);
         }
 
-        pub fn get(this: This, index: Ref.Optional) ?*T {
-            const element = this.getElement(index.index_or_zero) orelse return null;
-            return &element.value;
+        pub fn get(this: This, ref: Ref.Optional) ?*T {
+            return &(this.getElement(ref) orelse return null).value;
         }
 
-        pub fn at(this: This, index: Ref) *T {
-            return &this.elementAt(index.index).value;
+        pub fn at(this: This, ref: Ref) *T {
+            return &this.elementAt(ref).value;
         }
 
         pub fn iterate(this: This, list: ListStart) ListIterator {
             return .{
                 .array = this,
-                .index = list.start_or_zero,
+                .current = list.first,
             };
         }
 
         pub const Ref = GenericRef(T);
 
         pub const ListStart = struct {
-            start_or_zero: usize,
+            first: Ref.Optional,
 
             pub fn initEmpty() ListStart {
-                return .{ .start_or_zero = 0 };
+                return .{ .first = Ref.Optional.initNull() };
             }
 
             pub fn isEmpty(this: ListStart) bool {
-                return this.start_or_zero == 0;
+                return this.first.isNull();
+            }
+
+            pub fn prepend(this: *ListStart, value: T, array: *This) !void {
+                const ref = try array.add(value);
+                array.elementAt(ref).next = this.first;
+                this.first = ref.asOptional();
             }
         };
 
         pub const ListBuilder = struct {
             list: *This,
             start: ListStart,
-            end: Ref.Optional,
+            last: Ref.Optional,
 
             pub fn append(this: *ListBuilder, value: T) !void {
-                const index = (try this.list.add(value)).index;
-                if (this.list.getElement(this.end.index_or_zero)) |element| {
-                    element.next.index_or_zero = index;
+                const ref = (try this.list.add(value)).asOptional();
+                if (this.list.getElement(this.last)) |element| {
+                    element.next = ref;
                 }
-                this.end.index_or_zero = index;
-                if (this.start.start_or_zero == 0) {
-                    this.start.start_or_zero = index;
+                this.last = ref;
+                if (this.start.isEmpty()) {
+                    this.start.first = ref;
                 }
             }
         };
 
         const ListIterator = struct {
             array: This,
-            index: usize,
+            current: Ref.Optional,
 
             pub fn next(this: *ListIterator) ?*T {
-                const element = this.array.getElement(this.index) orelse return null;
-                this.index = element.next.index_or_zero;
+                const element = this.array.getElement(this.current) orelse return null;
+                this.current = element.next;
                 return &element.value;
             }
         };
