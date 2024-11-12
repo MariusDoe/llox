@@ -7,7 +7,7 @@ pub fn LinkedArrayList(T: type) type {
 
         const Element = struct {
             value: T,
-            next: OptionalRef,
+            next: Ref.Optional,
         };
 
         const Array = std.ArrayList(Element);
@@ -25,7 +25,7 @@ pub fn LinkedArrayList(T: type) type {
         pub fn add(this: *This, value: T) !Ref {
             try this.array.append(.{
                 .value = value,
-                .next = OptionalRef.initNull(),
+                .next = Ref.Optional.initNull(),
             });
             return .{ .index = this.array.items.len };
         }
@@ -34,7 +34,7 @@ pub fn LinkedArrayList(T: type) type {
             return .{
                 .list = this,
                 .start = ListStart.initEmpty(),
-                .end = OptionalRef.initNull(),
+                .end = Ref.Optional.initNull(),
             };
         }
 
@@ -49,7 +49,7 @@ pub fn LinkedArrayList(T: type) type {
             return this.elementAt(index);
         }
 
-        pub fn get(this: This, index: OptionalRef) ?*T {
+        pub fn get(this: This, index: Ref.Optional) ?*T {
             const element = this.getElement(index.index_or_zero) orelse return null;
             return &element.value;
         }
@@ -67,8 +67,6 @@ pub fn LinkedArrayList(T: type) type {
 
         pub const Ref = GenericRef(T);
 
-        pub const OptionalRef = Ref.Optional;
-
         pub const ListStart = struct {
             start_or_zero: usize,
 
@@ -84,7 +82,7 @@ pub fn LinkedArrayList(T: type) type {
         pub const ListBuilder = struct {
             list: *This,
             start: ListStart,
-            end: OptionalRef,
+            end: Ref.Optional,
 
             pub fn append(this: *ListBuilder, value: T) !void {
                 const index = (try this.list.add(value)).index;

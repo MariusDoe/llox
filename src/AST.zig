@@ -61,7 +61,7 @@ pub const Tree = struct {
                         try this.print(list.at(value));
                         return;
                     }
-                    if (T == List.OptionalRef) {
+                    if (T == List.Ref.Optional) {
                         try this.print(list.get(value));
                         return;
                     }
@@ -201,9 +201,7 @@ pub const Tree = struct {
 };
 
 pub const StatementRef = Tree.Statements.Ref;
-pub const OptionalStatementRef = Tree.Statements.OptionalRef;
 pub const ExpressionRef = Tree.Expressions.Ref;
-pub const OptionalExpressionRef = Tree.Expressions.OptionalRef;
 
 pub const Statement = union(enum) {
     decl_class: Class,
@@ -272,20 +270,20 @@ pub const Function = struct {
 
 pub const Variable = struct {
     lhs: Identifier,
-    rhs: OptionalExpressionRef,
+    rhs: ExpressionRef.Optional,
 };
 
 pub const For = struct {
-    initialization: OptionalStatementRef,
-    condition: OptionalExpressionRef,
-    advancement: OptionalExpressionRef,
+    initialization: StatementRef.Optional,
+    condition: ExpressionRef.Optional,
+    advancement: ExpressionRef.Optional,
     body: StatementRef,
 };
 
 pub const If = struct {
     condition: ExpressionRef,
     true_body: StatementRef,
-    false_body: OptionalStatementRef,
+    false_body: StatementRef.Optional,
 };
 
 pub const While = struct {

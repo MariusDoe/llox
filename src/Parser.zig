@@ -177,7 +177,7 @@ fn parseFunction(this: *Parser) !AST.Statement {
 fn parseVariable(this: *Parser) !AST.Statement {
     _ = try this.expect(.keyword_var);
     const name = try this.parseIdentifier();
-    var rhs = AST.OptionalExpressionRef.initNull();
+    var rhs = AST.ExpressionRef.Optional.initNull();
     if (try this.nextIf(.op_assign)) |_| {
         const expression = try this.parseExpression();
         rhs = (try this.addExpression(expression)).asOptional();
@@ -230,9 +230,9 @@ fn parseFor(this: *Parser) !AST.Statement {
     } };
 }
 
-fn parseForInitialization(this: *Parser) !AST.OptionalStatementRef {
+fn parseForInitialization(this: *Parser) !AST.StatementRef.Optional {
     if (try this.nextIf(.punct_semicolon)) |_| {
-        return AST.OptionalStatementRef.initNull();
+        return AST.StatementRef.Optional.initNull();
     }
     if (try this.peekIf(.keyword_var)) |_| {
         const variable = try this.parseVariable();
@@ -242,18 +242,18 @@ fn parseForInitialization(this: *Parser) !AST.OptionalStatementRef {
     return (try this.addStatement(expression)).asOptional();
 }
 
-fn parseForCondition(this: *Parser) !AST.OptionalExpressionRef {
+fn parseForCondition(this: *Parser) !AST.ExpressionRef.Optional {
     if (try this.nextIf(.punct_semicolon)) |_| {
-        return AST.OptionalExpressionRef.initNull();
+        return AST.ExpressionRef.Optional.initNull();
     }
     const expression = try this.parseExpression();
     _ = try this.expect(.punct_semicolon);
     return (try this.addExpression(expression)).asOptional();
 }
 
-fn parseForAdvancement(this: *Parser) !AST.OptionalExpressionRef {
+fn parseForAdvancement(this: *Parser) !AST.ExpressionRef.Optional {
     if (try this.peekKind() == .paren_close) {
-        return AST.OptionalExpressionRef.initNull();
+        return AST.ExpressionRef.Optional.initNull();
     }
     const expression = try this.parseExpression();
     return (try this.addExpression(expression)).asOptional();
@@ -264,7 +264,7 @@ fn parseIf(this: *Parser) !AST.Statement {
     _ = try this.expect(.paren_open);
     const condition = try this.addExpression(try this.parseExpression());
     const true_body = try this.addStatement(try this.parseStatement());
-    var false_body = AST.OptionalStatementRef.initNull();
+    var false_body = AST.StatementRef.Optional.initNull();
     if (try this.nextIf(.keyword_else)) |_| {
         false_body = (try this.addStatement(try this.parseStatement())).asOptional();
     }
