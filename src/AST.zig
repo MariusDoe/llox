@@ -9,7 +9,7 @@ pub const Tree = struct {
     pub const Statements = LinkedRefStore(Statement);
     pub const Expressions = LinkedRefStore(Expression);
     pub const Methods = LinkedRefStore(Function);
-    pub const Parameters = LinkedRefStore(Identifier);
+    pub const Parameters = LinkedRefStore(SpannedIdentifier);
 
     source: *const Source,
     statements: Statements,
@@ -257,8 +257,8 @@ pub const ExpressionKind = union(enum) {
 };
 
 pub const Class = struct {
-    name: Identifier,
-    super_class: Identifier.Optional,
+    name: SpannedIdentifier,
+    super_class: SpannedIdentifier.Optional,
     methods: Tree.Methods.ListStart,
 };
 
@@ -275,13 +275,13 @@ pub const Block = struct {
 };
 
 pub const Function = struct {
-    name: Identifier,
+    name: SpannedIdentifier,
     parameters: Tree.Parameters.ListStart,
     body: Block,
 };
 
 pub const Variable = struct {
-    lhs: Identifier,
+    lhs: SpannedIdentifier,
     rhs: ExpressionRef.Optional,
 };
 
@@ -313,7 +313,7 @@ pub const Binary = struct {
 };
 
 pub const AssignIdentifier = struct {
-    lhs: Identifier,
+    lhs: SpannedIdentifier,
     rhs: ExpressionRef,
 };
 
@@ -340,6 +340,37 @@ pub const Unary = struct {
 pub const IdentifierMarker = struct {};
 
 pub const Identifier = Ref(IdentifierMarker);
+
+pub const SpannedIdentifier = struct {
+    identifier: Identifier,
+    span: Span,
+
+    pub const Optional = struct {
+        identifier: Identifier.Optional,
+        span: Span,
+
+        pub fn initNull() Optional {
+            return .{
+                .identifier = Identifier.Optional.initNull(),
+                .span = .{ .start = 0, .end = 0 },
+            };
+        }
+
+        pub fn asNullable(this: Optional) ?SpannedIdentifier {
+            return if (this.identifier.asNullable()) |identifier| .{
+                .identifier = identifier,
+                .span = this.span,
+            } else null;
+        }
+    };
+
+    pub fn asOptional(this: SpannedIdentifier) Optional {
+        return .{
+            .identifier = this.identifier.asOptional(),
+            .span = this.span,
+        };
+    }
+};
 
 pub const Boolean = struct {
     value: bool,
