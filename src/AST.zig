@@ -1,5 +1,6 @@
 const std = @import("std");
 const Span = @import("Span.zig");
+const Ref = @import("Ref.zig").Ref;
 const Token = @import("Token.zig");
 const LinkedRefStore = @import("store.zig").LinkedRefStore;
 
@@ -75,7 +76,7 @@ pub const Tree = struct {
                         return;
                     }
                 }
-                if (T == Identifier and value.isNull()) {
+                if (T == Identifier.Optional and value.isNull()) {
                     try this.jws.write(null);
                     return;
                 }
@@ -246,7 +247,7 @@ pub const Expression = union(enum) {
 
 pub const Class = struct {
     name: Identifier,
-    super_class: OptionalIdentifier,
+    super_class: Identifier.Optional,
     methods: Tree.Methods.ListStart,
 };
 
@@ -325,19 +326,9 @@ pub const Unary = struct {
     rhs: ExpressionRef,
 };
 
-pub const Identifier = struct {
-    id: usize,
+pub const IdentifierMarker = struct {};
 
-    pub fn initNull() Identifier {
-        return .{ .id = 0 };
-    }
-
-    pub fn isNull(self: Identifier) bool {
-        return self.id == 0;
-    }
-};
-
-pub const OptionalIdentifier = Identifier;
+pub const Identifier = Ref(IdentifierMarker);
 
 pub const Boolean = struct {
     value: bool,

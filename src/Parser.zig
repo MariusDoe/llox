@@ -115,9 +115,9 @@ fn parseClass(this: *Parser) !AST.Statement {
     _ = try this.expect(.keyword_class);
     const name = try this.parseIdentifier();
     const super_class = if (try this.nextIf(.op_lt)) |_|
-        try this.parseIdentifier()
+        (try this.parseIdentifier()).asOptional()
     else
-        AST.Identifier.initNull();
+        AST.Identifier.Optional.initNull();
     const methods = try this.parseMethods();
     return .{ .decl_class = .{
         .name = name,
@@ -526,7 +526,7 @@ fn lookupIdentifier(this: *Parser, span: Span) !AST.Identifier {
     const name = this.tokenizer.source[span.start..span.end];
     const result = try this.identifiers.getOrPutValue(name, this.identifiers.count() + 1);
     const id = result.value_ptr.*;
-    return .{ .id = id };
+    return .{ .index = id };
 }
 
 fn peekKind(this: *Parser) !Token.Kind {
