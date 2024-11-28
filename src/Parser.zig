@@ -46,8 +46,7 @@ pub fn parse(this: *Parser) !AST.Tree {
 }
 
 fn fail(this: *Parser, span: Span, comptime format: []const u8, args: anytype) !noreturn {
-    try this.tokenizer.source.printMessage(span, format, args);
-    return error.compiler_error;
+    return try this.tokenizer.source.fail(span, format, args);
 }
 
 fn parseDeclarations(this: *Parser) anyerror!AST.Tree.Statements.ListStart {

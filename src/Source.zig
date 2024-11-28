@@ -43,6 +43,11 @@ pub fn printMessage(this: This, span: Span, comptime format: []const u8, args: a
     }
 }
 
+pub fn fail(this: This, span: Span, comptime format: []const u8, args: anytype) anyerror!noreturn {
+    try this.printMessage(span, format, args);
+    return error.compiler_error;
+}
+
 pub fn len(this: This) usize {
     return this.content.len;
 }

@@ -34,9 +34,8 @@ pub fn peek(this: *Tokenizer) !Token {
     return token;
 }
 
-pub fn fail(this: Tokenizer, comptime format: []const u8, args: anytype) !noreturn {
-    try this.source.printMessage(this.emptySpan(), format, args);
-    return error.compiler_error;
+fn fail(this: Tokenizer, comptime format: []const u8, args: anytype) !noreturn {
+    return try this.source.fail(this.emptySpan(), format, args);
 }
 
 fn nextToken(this: *Tokenizer) !Token {
