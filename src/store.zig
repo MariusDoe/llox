@@ -106,10 +106,11 @@ pub fn LinkedRefStore(T: type) type {
                 return this.first.isNull();
             }
 
-            pub fn prepend(this: *ListStart, value: T, store: *This) !void {
+            pub fn prepend(this: *ListStart, value: T, store: *This) !Ref {
                 const ref = try store.add(value);
                 store.elementAt(ref).next = this.first;
                 this.first = ref.asOptional();
+                return ref;
             }
         };
 
