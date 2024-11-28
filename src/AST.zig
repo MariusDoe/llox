@@ -204,7 +204,12 @@ pub const Tree = struct {
 pub const StatementRef = Tree.Statements.Ref;
 pub const ExpressionRef = Tree.Expressions.Ref;
 
-pub const Statement = union(enum) {
+pub const Statement = struct {
+    kind: StatementKind,
+    span: Span,
+};
+
+pub const StatementKind = union(enum) {
     decl_class: Class,
     decl_function: Function,
     decl_variable: Variable,
@@ -217,7 +222,12 @@ pub const Statement = union(enum) {
     stmt_expression: ExpressionRef,
 };
 
-pub const Expression = union(enum) {
+pub const Expression = struct {
+    kind: ExpressionKind,
+    span: Span,
+};
+
+pub const ExpressionKind = union(enum) {
     expr_assign_identifier: AssignIdentifier,
     expr_assign_dot: AssignDot,
     expr_or: Binary,

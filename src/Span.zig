@@ -3,6 +3,13 @@ end: usize,
 
 const This = @This();
 
+pub fn join(a: This, b: This) This {
+    return .{
+        .start = @min(a.start, b.start),
+        .end = @max(a.end, b.end),
+    };
+}
+
 pub fn inset(this: This, distance: usize) This {
     return .{
         .start = this.start + distance,
