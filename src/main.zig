@@ -1,4 +1,5 @@
 const std = @import("std");
+const Source = @import("Source.zig");
 const Parser = @import("Parser.zig");
 
 pub fn main() !void {
@@ -11,12 +12,17 @@ pub fn main() !void {
         const file = try std.fs.openFileAbsolute(absolute_path, .{ .mode = .read_only });
         defer file.close();
         const content = try file.readToEndAlloc(allocator, std.math.maxInt(usize));
+        const source = Source{
+            .content = content,
+            .path = path,
+            .error_writer = std.io.getStdErr().writer().any(),
+        };
         defer allocator.free(content);
-        var parser = Parser.init(content, allocator);
+        var parser = Parser.init(&source, allocator);
         defer parser.deinit();
         const tree = parser.parse() catch |err| {
-            try parser.printErrorMessage(err, path, std.io.getStdErr().writer());
-            continue;
+            if (err == error.compiler_error) continue;
+            return err;
         };
         defer tree.deinit();
         try tree.printProgram(std.io.getStdErr().writer(), .{ .whitespace = .indent_2 });

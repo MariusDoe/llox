@@ -1,5 +1,6 @@
 const std = @import("std");
 const AST = @import("AST.zig");
+const Source = @import("Source.zig");
 const Span = @import("Span.zig");
 const Token = @import("Token.zig");
 const Tokenizer = @import("Tokenizer.zig");
@@ -7,26 +8,20 @@ const Tokenizer = @import("Tokenizer.zig");
 tokenizer: Tokenizer,
 tree: AST.Tree,
 identifiers: std.StringArrayHashMap(usize),
-expected: Token.KindSet,
 
 const Parser = @This();
 
 pub const ParseError = error{
-    unexpected_token,
     expected_expression,
     expected_statement,
     expected_declaration,
-    cannot_assign,
 };
 
-pub const Error = Tokenizer.Error || std.mem.Allocator.Error || ParseError;
-
-pub fn init(source: []const u8, allocator: std.mem.Allocator) Parser {
+pub fn init(source: *const Source, allocator: std.mem.Allocator) Parser {
     return .{
         .tokenizer = Tokenizer.init(source),
         .tree = AST.Tree.init(source, allocator),
         .identifiers = std.StringArrayHashMap(usize).init(allocator),
-        .expected = Token.KindSet.initEmpty(),
     };
 }
 
@@ -34,54 +29,28 @@ pub fn deinit(this: *Parser) void {
     this.identifiers.deinit();
 }
 
-pub fn printErrorMessage(this: *Parser, err: Error, path: []u8, writer: anytype) !void {
-    switch (err) {
-        error.OutOfMemory => |alloc_err| return alloc_err,
-        error.unexpected_end_of_file,
-        error.unexpected_character,
-        error.missing_digits_after_decimal_point,
-        => |tokenizer_err| return try this.tokenizer.printErrorMessage(tokenizer_err, path, writer),
-        else => |parse_error| return try this.printParseErrorMessage(parse_error, path, writer),
-    }
-}
-
-pub fn parse(this: *Parser) Error!AST.Tree {
-    const list_start = try this.parseDeclarations();
+pub fn parse(this: *Parser) !AST.Tree {
+    const list_start = this.parseDeclarations() catch |err| {
+        const expected = switch (err) {
+            ParseError.expected_expression => "expression",
+            ParseError.expected_statement => "statement",
+            ParseError.expected_declaration => "declaration",
+            else => return err,
+        };
+        const actual = try this.tokenizer.peek();
+        try this.fail(actual.span, "unexpected {s}, expected {s}", .{ actual.kind.name(), expected });
+    };
     _ = try this.expect(.end_of_file);
     this.tree.program = list_start;
     return this.tree;
 }
 
-fn printParseErrorMessage(this: *Parser, err: ParseError, path: []u8, writer: anytype) !void {
-    const token = this.tokenizer.peek() catch unreachable;
-    try this.tokenizer.printErrorMessageLocation(token.span.start, path, writer);
-    switch (err) {
-        ParseError.cannot_assign => try writer.print("cannot assign to left-hand side\n", .{}),
-        ParseError.expected_expression => try writer.print("unexpected token, expected expression\n", .{}),
-        ParseError.expected_statement => try writer.print("unexpected token, expected statement\n", .{}),
-        ParseError.expected_declaration => try writer.print("unexpected token, expected declaration\n", .{}),
-        ParseError.unexpected_token => {
-            var iter = this.expected.iterator();
-            if (this.expected.count() == 1) {
-                const kind = iter.next() orelse unreachable;
-                try writer.print("unexpected token, expected {s}\n", .{kind.name()});
-                return;
-            }
-            try writer.print("unexpected token, expected one of ", .{});
-            var first = true;
-            while (iter.next()) |kind| {
-                if (!first) {
-                    try writer.print(", ", .{});
-                }
-                first = false;
-                try writer.print("{s}", .{kind.name()});
-            }
-            try writer.print("\n", .{});
-        },
-    }
+fn fail(this: *Parser, span: Span, comptime format: []const u8, args: anytype) !noreturn {
+    try this.tokenizer.source.printMessage(span, format, args);
+    return error.compiler_error;
 }
 
-fn parseDeclarations(this: *Parser) Error!AST.Tree.Statements.ListStart {
+fn parseDeclarations(this: *Parser) anyerror!AST.Tree.Statements.ListStart {
     var list = this.tree.statements.newListBuilder();
     while (true) {
         const declaration = this.parseDeclaration() catch |err| {
@@ -214,7 +183,7 @@ fn parseVariable(this: *Parser) !AST.Statement {
     };
 }
 
-fn parseStatement(this: *Parser) Error!AST.Statement {
+fn parseStatement(this: *Parser) anyerror!AST.Statement {
     return switch (try this.peekKind()) {
         .brace_open => try this.parseBlockStatement(),
         .keyword_for => try this.parseFor(),
@@ -385,7 +354,7 @@ fn parseExpressionStatement(this: *Parser) !AST.Statement {
     };
 }
 
-fn parseExpression(this: *Parser) Error!AST.Expression {
+fn parseExpression(this: *Parser) !AST.Expression {
     return try this.parseAssignment();
 }
 
@@ -408,7 +377,7 @@ fn parseAssignment(this: *Parser) !AST.Expression {
                     .rhs = rhs_added,
                 },
             },
-            else => return ParseError.cannot_assign,
+            else => return try this.fail(lhs.span, "cannot assign to left-hand side", .{}),
         };
         return .{
             .kind = kind,
@@ -422,7 +391,7 @@ fn parseAssignment(this: *Parser) !AST.Expression {
 fn parseBinary(
     this: *Parser,
     kinds: []const Token.Kind,
-    lower: fn (parser: *Parser) Error!AST.Expression,
+    lower: fn (parser: *Parser) anyerror!AST.Expression,
     join: fn (kind: Token.Kind, binary: AST.Binary) AST.ExpressionKind,
 ) !AST.Expression {
     var lhs = try lower(this);
@@ -626,7 +595,7 @@ fn parseSuper(this: *Parser) !AST.Expression {
 
 fn parseNumber(this: *Parser) !AST.Expression {
     const span = (try this.expect(.lit_number)).span;
-    const source = this.tokenizer.source;
+    const source = this.tokenizer.source.content;
     var index = span.start;
     var value: f64 = 0.0;
     while (index < span.end and source[index] != '.') {
@@ -671,7 +640,7 @@ fn parseIdentifier(this: *Parser) !ParsedIdentifier {
 }
 
 fn lookupIdentifier(this: *Parser, span: Span) !AST.Identifier {
-    const name = this.tokenizer.source[span.start..span.end];
+    const name = this.tokenizer.source.getSpan(span);
     const result = try this.identifiers.getOrPutValue(name, this.identifiers.count() + 1);
     const id = result.value_ptr.*;
     return .{ .index = id };
@@ -734,8 +703,33 @@ fn expectation(this: *Parser, kinds: Token.KindSet, consume: bool) !Token {
     if (token) |found| {
         return found;
     }
-    this.expected = kinds;
-    return ParseError.unexpected_token;
+    const actual = try this.tokenizer.peek();
+    var iter = kinds.iterator();
+    const Formatter = struct {
+        iter: *@TypeOf(iter),
+
+        pub fn format(formatter: @This(), comptime fmt: []const u8, options: std.fmt.FormatOptions, writer: anytype) anyerror!void {
+            _ = fmt;
+            _ = options;
+            var first = true;
+            while (formatter.iter.next()) |kind| {
+                if (!first) {
+                    try writer.print(", ", .{});
+                }
+                first = false;
+                try writer.print("{s}", .{kind.name()});
+            }
+        }
+    };
+    return try this.fail(
+        actual.span,
+        "unexpected {s}, expected{s} {}",
+        .{
+            actual.kind.name(),
+            if (kinds.count() == 1) "" else " one of",
+            Formatter{ .iter = &iter },
+        },
+    );
 }
 
 fn expect(this: *Parser, kind: Token.Kind) !Token {

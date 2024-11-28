@@ -1,4 +1,5 @@
 const std = @import("std");
+const Source = @import("Source.zig");
 const Span = @import("Span.zig");
 const Ref = @import("Ref.zig").Ref;
 const Token = @import("Token.zig");
@@ -10,14 +11,14 @@ pub const Tree = struct {
     pub const Methods = LinkedRefStore(Function);
     pub const Parameters = LinkedRefStore(Identifier);
 
-    source: []const u8,
+    source: *const Source,
     statements: Statements,
     expressions: Expressions,
     methods: Methods,
     parameters: Parameters,
     program: Statements.ListStart,
 
-    pub fn init(source: []const u8, allocator: std.mem.Allocator) Tree {
+    pub fn init(source: *const Source, allocator: std.mem.Allocator) Tree {
         return .{
             .source = source,
             .statements = Statements.init(allocator),
@@ -82,7 +83,7 @@ pub const Tree = struct {
                 }
                 if (T == String) {
                     try this.jws.write(struct { value: []const u8 }{
-                        .value = value.get(this.tree.source),
+                        .value = value.get(this.tree.source.content),
                     });
                     return;
                 }

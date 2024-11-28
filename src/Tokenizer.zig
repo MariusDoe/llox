@@ -1,20 +1,15 @@
 const std = @import("std");
+const Source = @import("Source.zig");
 const Span = @import("Span.zig");
 const Token = @import("Token.zig");
 
-source: []const u8,
+source: *const Source,
 index: usize,
 peeked: ?Token,
 
 const Tokenizer = @This();
 
-pub const Error = error{
-    unexpected_end_of_file,
-    unexpected_character,
-    missing_digits_after_decimal_point,
-};
-
-pub fn init(source: []const u8) Tokenizer {
+pub fn init(source: *const Source) Tokenizer {
     return .{
         .source = source,
         .index = 0,
@@ -22,7 +17,7 @@ pub fn init(source: []const u8) Tokenizer {
     };
 }
 
-pub fn next(this: *Tokenizer) Error!Token {
+pub fn next(this: *Tokenizer) !Token {
     if (this.peeked) |token| {
         this.peeked = null;
         return token;
@@ -30,7 +25,7 @@ pub fn next(this: *Tokenizer) Error!Token {
     return this.nextToken();
 }
 
-pub fn peek(this: *Tokenizer) Error!Token {
+pub fn peek(this: *Tokenizer) !Token {
     if (this.peeked) |token| {
         return token;
     }
@@ -39,24 +34,9 @@ pub fn peek(this: *Tokenizer) Error!Token {
     return token;
 }
 
-pub fn printErrorMessage(this: Tokenizer, err: Error, path: []u8, writer: anytype) !void {
-    try this.printErrorMessageLocation(this.index, path, writer);
-    try printErrorMessageDetail(err, writer);
-}
-
-pub fn printErrorMessageDetail(err: Error, writer: anytype) !void {
-    switch (err) {
-        Error.unexpected_end_of_file => try writer.print("unexpected end of file\n", .{}),
-        Error.unexpected_character => try writer.print("unexpected character\n", .{}),
-        Error.missing_digits_after_decimal_point => try writer.print("missing digits after decimal point\n", .{}),
-    }
-}
-
-pub fn printErrorMessageLocation(this: Tokenizer, start: usize, path: []u8, writer: anytype) !void {
-    const before = this.source[0..start];
-    const line = std.mem.count(u8, before, "\n") + 1;
-    const column = start - (std.mem.lastIndexOf(u8, before, "\n") orelse 0);
-    try writer.print("parse error at {s}:{}:{}: ", .{ path, line, column });
+pub fn fail(this: Tokenizer, comptime format: []const u8, args: anytype) !noreturn {
+    try this.source.printMessage(this.emptySpan(), format, args);
+    return error.compiler_error;
 }
 
 fn nextToken(this: *Tokenizer) !Token {
@@ -79,19 +59,19 @@ fn nextToken(this: *Tokenizer) !Token {
     if (this.parseWord()) |token| {
         return token;
     }
-    return Error.unexpected_character;
+    try this.fail("unexpected character", .{});
 }
 
 fn skipWhitespace(this: *Tokenizer) void {
-    while (this.index < this.source.len) {
-        if (std.ascii.isWhitespace(this.source[this.index])) {
+    while (this.currentCharacter()) |current| {
+        if (std.ascii.isWhitespace(current)) {
             this.index += 1;
             continue;
         }
-        if (this.source[this.index] == '/' and this.index + 1 < this.source.len and this.source[this.index + 1] == '/') {
+        if (current == '/' and this.nextCharacter() == '/') {
             // comment
             this.index += 2;
-            while (this.index < this.source.len and this.source[this.index] != '\n') {
+            while (this.currentCharacter() != '\n') {
                 this.index += 1;
             }
             continue;
@@ -101,7 +81,7 @@ fn skipWhitespace(this: *Tokenizer) void {
 }
 
 fn parseEndOfFile(this: *Tokenizer) ?Token {
-    if (this.index != this.source.len) {
+    if (this.currentCharacter() != null) {
         return null;
     }
     return .{ .kind = .end_of_file, .span = this.emptySpan() };
@@ -113,27 +93,27 @@ fn parseNumber(this: *Tokenizer) !?Token {
     if (this.index == start) {
         return null;
     }
-    if (this.index == this.source.len or this.source[this.index] != '.') {
+    if (this.currentCharacter() != '.') {
         return .{ .kind = .lit_number, .span = this.spanFrom(start) };
     }
     this.index += 1;
     const after_decimal_point = this.index;
     this.parseWhile(std.ascii.isDigit);
     if (this.index == after_decimal_point) {
-        return Error.missing_digits_after_decimal_point;
+        try this.fail("missing digits after decimal point", .{});
     }
     return .{ .kind = .lit_number, .span = this.spanFrom(start) };
 }
 
 fn parseString(this: *Tokenizer) !?Token {
     const start = this.index;
-    if (this.source[start] != '"') {
+    if (this.currentCharacter() != '"') {
         return null;
     }
     this.index += 1;
     this.parseWhile(isInString);
-    if (this.index == this.source.len) {
-        return Error.unexpected_end_of_file;
+    if (this.currentCharacter() == null) {
+        try this.fail("unexpected end of file while parsing string", .{});
     }
     this.index += 1;
     return .{ .kind = .lit_string, .span = this.spanFrom(start) };
@@ -144,10 +124,10 @@ fn isInString(character: u8) bool {
 }
 
 fn parseTwoCharacterOperator(this: *Tokenizer) ?Token {
-    if (this.index + 1 == this.source.len or this.source[this.index + 1] != '=') {
+    if (this.nextCharacter() != '=') {
         return null;
     }
-    const kind: Token.Kind = switch (this.source[this.index]) {
+    const kind: Token.Kind = switch (this.currentCharacter() orelse unreachable) {
         '<' => .op_le,
         '>' => .op_ge,
         '=' => .op_eq,
@@ -158,26 +138,39 @@ fn parseTwoCharacterOperator(this: *Tokenizer) ?Token {
 }
 
 fn parseSingleCharacterOperator(this: *Tokenizer) ?Token {
-    const kind = single_character_lookup[this.source[this.index]] orelse return null;
+    const current = this.currentCharacter() orelse return null;
+    const kind = single_character_lookup[current] orelse return null;
     return .{ .kind = kind, .span = this.advanceBy(1) };
 }
 
 fn parseWord(this: *Tokenizer) ?Token {
     const start = this.index;
-    if (!std.ascii.isAlphabetic(this.source[start])) {
+    if (!std.ascii.isAlphabetic(this.currentCharacter() orelse return null)) {
         return null;
     }
     this.parseWhile(std.ascii.isAlphanumeric);
-    const kind = keywords.get(this.source[start..this.index]) orelse .identifier;
+    const kind = keywords.get(this.source.content[start..this.index]) orelse .identifier;
     return .{ .kind = kind, .span = this.spanFrom(start) };
 }
 
-fn emptySpan(this: *Tokenizer) Span {
+fn emptySpan(this: Tokenizer) Span {
     return .{ .start = this.index, .end = this.index };
 }
 
-fn spanFrom(this: *Tokenizer, start: usize) Span {
+fn spanFrom(this: Tokenizer, start: usize) Span {
     return .{ .start = start, .end = this.index };
+}
+
+fn isAtEnd(this: Tokenizer) bool {
+    return this.index == this.source.len();
+}
+
+fn currentCharacter(this: Tokenizer) ?u8 {
+    return this.source.get(this.index);
+}
+
+fn nextCharacter(this: Tokenizer) ?u8 {
+    return this.source.get(this.index + 1);
 }
 
 fn advanceBy(this: *Tokenizer, distance: usize) Span {
@@ -187,7 +180,7 @@ fn advanceBy(this: *Tokenizer, distance: usize) Span {
 }
 
 fn parseWhile(this: *Tokenizer, predicate: fn (character: u8) bool) void {
-    while (this.index < this.source.len and predicate(this.source[this.index])) {
+    while (predicate(this.currentCharacter() orelse return)) {
         this.index += 1;
     }
 }
