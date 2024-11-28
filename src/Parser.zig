@@ -91,7 +91,7 @@ fn parseDeclarations(this: *Parser) Error!AST.Tree.Statements.ListStart {
                 return err;
             }
         };
-        try list.append(declaration);
+        _ = try list.append(declaration);
     }
     return list.start;
 }
@@ -131,7 +131,7 @@ fn parseMethods(this: *Parser) !AST.Tree.Methods.ListStart {
     var list = this.tree.methods.newListBuilder();
     while (try this.peekKind() == .identifier) {
         const function = try this.parseMethod();
-        try list.append(function);
+        _ = try list.append(function);
     }
     _ = try this.expect(.brace_close);
     return list.start;
@@ -159,7 +159,7 @@ fn parseParameters(this: *Parser) !AST.Tree.Parameters.ListStart {
             break;
         }
         const parameter = try this.lookupIdentifier(name.span);
-        try list.append(parameter);
+        _ = try list.append(parameter);
         const next = try this.expectOneOf(&.{ .punct_comma, .paren_close });
         if (next.kind == .paren_close) {
             break;
@@ -450,7 +450,7 @@ fn parseArguments(this: *Parser) !AST.Tree.Expressions.ListStart {
     }
     while (true) {
         const argument = try this.parseExpression();
-        try list.append(argument);
+        _ = try list.append(argument);
         const next = try this.expectOneOf(&.{ .punct_comma, .paren_close });
         if (next.kind == .paren_close) {
             break;

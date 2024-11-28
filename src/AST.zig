@@ -1,13 +1,13 @@
 const std = @import("std");
 const Span = @import("Span.zig");
 const Token = @import("Token.zig");
-const LinkedArrayList = @import("LinkedArrayList.zig").LinkedArrayList;
+const LinkedRefStore = @import("store.zig").LinkedRefStore;
 
 pub const Tree = struct {
-    pub const Statements = LinkedArrayList(Statement);
-    pub const Expressions = LinkedArrayList(Expression);
-    pub const Methods = LinkedArrayList(Function);
-    pub const Parameters = LinkedArrayList(Identifier);
+    pub const Statements = LinkedRefStore(Statement);
+    pub const Expressions = LinkedRefStore(Expression);
+    pub const Methods = LinkedRefStore(Function);
+    pub const Parameters = LinkedRefStore(Identifier);
 
     source: []const u8,
     statements: Statements,

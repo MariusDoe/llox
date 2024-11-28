@@ -1,16 +1,13 @@
 const std = @import("std");
 const GenericRef = @import("Ref.zig").Ref;
 
-pub fn LinkedArrayList(T: type) type {
+pub fn RefStore(T: type) type {
     return struct {
         const This = @This();
 
-        const Element = struct {
-            value: T,
-            next: Ref.Optional,
-        };
+        const Array = std.ArrayList(T);
 
-        const Array = std.ArrayList(Element);
+        pub const Ref = GenericRef(T);
 
         array: Array,
 
@@ -23,27 +20,64 @@ pub fn LinkedArrayList(T: type) type {
         }
 
         pub fn add(this: *This, value: T) !Ref {
-            try this.array.append(.{
+            try this.array.append(value);
+            return .{ .index = this.array.items.len };
+        }
+
+        pub fn at(this: This, ref: Ref) *T {
+            return ref.get(this.array.items);
+        }
+
+        pub fn get(this: This, ref: Ref.Optional) ?*T {
+            return this.at(ref.asNullable() orelse return null);
+        }
+    };
+}
+
+pub fn LinkedRefStore(T: type) type {
+    return struct {
+        const This = @This();
+
+        const Element = struct {
+            value: T,
+            next: Ref.Optional,
+        };
+
+        const Inner = RefStore(Element);
+        pub const Ref = GenericRef(T);
+
+        inner: Inner,
+
+        pub fn init(allocator: std.mem.Allocator) This {
+            return .{ .inner = Inner.init(allocator) };
+        }
+
+        pub fn deinit(this: This) void {
+            this.inner.deinit();
+        }
+
+        pub fn add(this: *This, value: T) !Ref {
+            const ref = try this.inner.add(.{
                 .value = value,
                 .next = Ref.Optional.initNull(),
             });
-            return .{ .index = this.array.items.len };
+            return ref.cast(T);
         }
 
         pub fn newListBuilder(this: *This) ListBuilder {
             return .{
-                .list = this,
+                .store = this,
                 .start = ListStart.initEmpty(),
                 .last = Ref.Optional.initNull(),
             };
         }
 
         fn elementAt(this: This, ref: Ref) *Element {
-            return &this.array.items[ref.index - 1];
+            return this.inner.at(ref.cast(Element));
         }
 
         fn getElement(this: This, ref: Ref.Optional) ?*Element {
-            return this.elementAt(ref.asNullable() orelse return null);
+            return this.inner.get(ref.cast(Element));
         }
 
         pub fn get(this: This, ref: Ref.Optional) ?*T {
@@ -56,12 +90,10 @@ pub fn LinkedArrayList(T: type) type {
 
         pub fn iterate(this: This, list: ListStart) ListIterator {
             return .{
-                .array = this,
+                .store = this,
                 .current = list.first,
             };
         }
-
-        pub const Ref = GenericRef(T);
 
         pub const ListStart = struct {
             first: Ref.Optional,
@@ -74,36 +106,38 @@ pub fn LinkedArrayList(T: type) type {
                 return this.first.isNull();
             }
 
-            pub fn prepend(this: *ListStart, value: T, array: *This) !void {
-                const ref = try array.add(value);
-                array.elementAt(ref).next = this.first;
+            pub fn prepend(this: *ListStart, value: T, store: *This) !void {
+                const ref = try store.add(value);
+                store.elementAt(ref).next = this.first;
                 this.first = ref.asOptional();
             }
         };
 
         pub const ListBuilder = struct {
-            list: *This,
+            store: *This,
             start: ListStart,
             last: Ref.Optional,
 
-            pub fn append(this: *ListBuilder, value: T) !void {
-                const ref = (try this.list.add(value)).asOptional();
-                if (this.list.getElement(this.last)) |element| {
-                    element.next = ref;
+            pub fn append(this: *ListBuilder, value: T) !Ref {
+                const ref = try this.store.add(value);
+                const optional_ref = ref.asOptional();
+                if (this.store.getElement(this.last)) |element| {
+                    element.next = optional_ref;
                 }
-                this.last = ref;
+                this.last = optional_ref;
                 if (this.start.isEmpty()) {
-                    this.start.first = ref;
+                    this.start.first = optional_ref;
                 }
+                return ref;
             }
         };
 
         const ListIterator = struct {
-            array: This,
+            store: This,
             current: Ref.Optional,
 
             pub fn next(this: *ListIterator) ?*T {
-                const element = this.array.getElement(this.current) orelse return null;
+                const element = this.store.getElement(this.current) orelse return null;
                 this.current = element.next;
                 return &element.value;
             }
