@@ -11,12 +11,6 @@ identifiers: std.StringArrayHashMap(usize),
 
 const Parser = @This();
 
-pub const ParseError = error{
-    expected_expression,
-    expected_statement,
-    expected_declaration,
-};
-
 pub fn init(source: *const Source, allocator: std.mem.Allocator) Parser {
     return .{
         .tokenizer = Tokenizer.init(source),
@@ -30,16 +24,7 @@ pub fn deinit(this: *Parser) void {
 }
 
 pub fn parse(this: *Parser) !AST.Tree {
-    const list_start = this.parseDeclarations() catch |err| {
-        const expected = switch (err) {
-            ParseError.expected_expression => "expression",
-            ParseError.expected_statement => "statement",
-            ParseError.expected_declaration => "declaration",
-            else => return err,
-        };
-        const actual = try this.tokenizer.peek();
-        try this.fail(actual.span, "unexpected {s}, expected {s}", .{ actual.kind.name(), expected });
-    };
+    const list_start = try this.parseDeclarations(.end_of_file);
     _ = try this.expect(.end_of_file);
     this.tree.program = list_start;
     return this.tree;
@@ -49,16 +34,10 @@ fn fail(this: *Parser, span: Span, comptime format: []const u8, args: anytype) !
     return try this.tokenizer.source.fail(span, format, args);
 }
 
-fn parseDeclarations(this: *Parser) anyerror!AST.Tree.Statements.ListStart {
+fn parseDeclarations(this: *Parser, finish: Token.Kind) anyerror!AST.Tree.Statements.ListStart {
     var list = this.tree.statements.newListBuilder();
-    while (true) {
-        const declaration = this.parseDeclaration() catch |err| {
-            if (err == ParseError.expected_declaration) {
-                break;
-            } else {
-                return err;
-            }
-        };
+    while ((try this.tokenizer.peek()).kind != finish) {
+        const declaration = try this.parseDeclaration();
         _ = try list.append(declaration);
     }
     return list.start;
@@ -69,13 +48,7 @@ fn parseDeclaration(this: *Parser) !AST.Statement {
         .keyword_class => try this.parseClass(),
         .keyword_fun => try this.parseFunction(),
         .keyword_var => try this.parseVariable(),
-        else => this.parseStatement() catch |err| {
-            if (err == ParseError.expected_statement) {
-                return ParseError.expected_declaration;
-            } else {
-                return err;
-            }
-        },
+        else => try this.parseStatement(),
     };
 }
 
@@ -190,13 +163,7 @@ fn parseStatement(this: *Parser) anyerror!AST.Statement {
         .keyword_print => try this.parsePrint(),
         .keyword_return => try this.parseReturn(),
         .keyword_while => try this.parseWhile(),
-        else => this.parseExpressionStatement() catch |err| {
-            if (err == ParseError.expected_expression) {
-                return ParseError.expected_statement;
-            } else {
-                return err;
-            }
-        },
+        else => this.parseExpressionStatement(),
     };
 }
 
@@ -215,7 +182,7 @@ const ParsedBlock = struct {
 
 fn parseBlock(this: *Parser) !ParsedBlock {
     const open = try this.expect(.brace_open);
-    const list = try this.parseDeclarations();
+    const list = try this.parseDeclarations(.brace_close);
     const close = try this.expect(.brace_close);
     return .{
         .block = .{ .statements = list },
@@ -564,7 +531,7 @@ fn parsePrimary(this: *Parser) !AST.Expression {
         .lit_number => return try this.parseNumber(),
         .lit_string => .{ .leaf_string = .{ .span = token.span } },
         .paren_open => return try this.parseParen(),
-        else => return ParseError.expected_expression,
+        else => return try this.fail(token.span, "unexpected {s}, expected expression", .{token.kind.name()}),
     };
     try this.skip();
     return .{

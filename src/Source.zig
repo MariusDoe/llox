@@ -19,7 +19,7 @@ pub fn printMessage(this: This, span: Span, comptime format: []const u8, args: a
             continue;
         }
         if (span.start >= line_start) {
-            const column = span.start - line_start;
+            const column = span.start - line_start + 1;
             try this.error_writer.print("{s}:{}:{}: ", .{ this.path, line, column });
             try this.error_writer.print(format, args);
             try this.error_writer.writeByte('\n');
