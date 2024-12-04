@@ -7,7 +7,6 @@ const Tokenizer = @import("Tokenizer.zig");
 
 tokenizer: Tokenizer,
 tree: AST.Tree,
-identifiers: std.StringArrayHashMap(usize),
 
 const Parser = @This();
 
@@ -15,12 +14,7 @@ pub fn init(source: *const Source, allocator: std.mem.Allocator) Parser {
     return .{
         .tokenizer = Tokenizer.init(source),
         .tree = AST.Tree.init(source, allocator),
-        .identifiers = std.StringArrayHashMap(usize).init(allocator),
     };
-}
-
-pub fn deinit(this: *Parser) void {
-    this.identifiers.deinit();
 }
 
 pub fn parse(this: *Parser) !AST.Tree {
@@ -56,9 +50,9 @@ fn parseClass(this: *Parser) !AST.Statement {
     const class_token = try this.expect(.keyword_class);
     const name = try this.parseIdentifier();
     const super_class = if (try this.nextIf(.op_lt)) |_|
-        (try this.parseIdentifier()).asOptional()
+        try this.parseIdentifier()
     else
-        AST.SpannedIdentifier.Optional.initNull();
+        Span.initNull();
     const methods = try this.parseMethods();
     return .{
         .kind = .{ .decl_class = .{
@@ -104,7 +98,7 @@ fn parseMethod(this: *Parser) !ParsedMethod {
             .parameters = parameters,
             .body = body.block,
         },
-        .span = Span.join(name.span, body.span),
+        .span = Span.join(name, body.span),
     };
 }
 
@@ -113,13 +107,12 @@ fn parseParameters(this: *Parser) !AST.Tree.Parameters.ListStart {
     var list = this.tree.parameters.newListBuilder();
     var first = true;
     while (true) {
-        const name = try this.expectOneOf(if (first) &.{ .identifier, .paren_close } else &.{.identifier});
+        const parameter = try this.expectOneOf(if (first) &.{ .identifier, .paren_close } else &.{.identifier});
         first = false;
-        if (name.kind == .paren_close) {
+        if (parameter.kind == .paren_close) {
             break;
         }
-        const parameter = try this.lookupIdentifier(name.span);
-        _ = try list.append(parameter);
+        _ = try list.append(parameter.span);
         const next = try this.expectOneOf(&.{ .punct_comma, .paren_close });
         if (next.kind == .paren_close) {
             break;
@@ -330,12 +323,9 @@ fn parseAssignment(this: *Parser) !AST.Expression {
         const rhs = try this.parseAssignment();
         const rhs_added = try this.addExpression(rhs);
         const kind: AST.ExpressionKind = switch (lhs.kind) {
-            .leaf_identifier => |identifier| .{
+            .leaf_identifier => .{
                 .expr_assign_identifier = .{
-                    .lhs = .{
-                        .identifier = identifier,
-                        .span = lhs.span,
-                    },
+                    .lhs = lhs.span,
                     .rhs = rhs_added,
                 },
             },
@@ -513,9 +503,9 @@ fn parseDotAfter(this: *Parser, current: AST.Expression) !AST.Expression {
     return .{
         .kind = .{ .expr_dot = .{
             .lhs = lhs,
-            .rhs = rhs.identifier,
+            .rhs = rhs,
         } },
-        .span = Span.join(current.span, rhs.span),
+        .span = Span.join(current.span, rhs),
     };
 }
 
@@ -541,12 +531,12 @@ fn parsePrimary(this: *Parser) !AST.Expression {
 }
 
 fn parseLeafIdentifier(this: *Parser) !AST.Expression {
-    const parsed = try this.parseIdentifier();
+    const name = try this.parseIdentifier();
     return .{
         .kind = .{
-            .leaf_identifier = parsed.identifier,
+            .leaf_identifier = {},
         },
-        .span = parsed.span,
+        .span = name,
     };
 }
 
@@ -556,9 +546,9 @@ fn parseSuper(this: *Parser) !AST.Expression {
     const rhs = try this.parseIdentifier();
     return .{
         .kind = .{ .leaf_super = .{
-            .rhs = rhs.identifier,
+            .rhs = rhs,
         } },
-        .span = Span.join(super.span, rhs.span),
+        .span = Span.join(super.span, rhs),
     };
 }
 
@@ -594,19 +584,9 @@ fn parseParen(this: *Parser) !AST.Expression {
     return expression;
 }
 
-fn parseIdentifier(this: *Parser) !AST.SpannedIdentifier {
+fn parseIdentifier(this: *Parser) !Span {
     const name = try this.expect(.identifier);
-    return try this.lookupIdentifier(name.span);
-}
-
-fn lookupIdentifier(this: *Parser, span: Span) !AST.SpannedIdentifier {
-    const name = this.tokenizer.source.getSpan(span);
-    const result = try this.identifiers.getOrPutValue(name, this.identifiers.count() + 1);
-    const id = result.value_ptr.*;
-    return .{
-        .identifier = .{ .index = id },
-        .span = span,
-    };
+    return name.span;
 }
 
 fn peekKind(this: *Parser) !Token.Kind {
