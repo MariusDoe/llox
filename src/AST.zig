@@ -273,8 +273,8 @@ pub const Block = struct {
         return .{ .statements = Tree.Statements.ListStart.initEmpty() };
     }
 
-    pub fn isEmpty(self: Block) bool {
-        return self.statements.isEmpty();
+    pub fn isEmpty(this: Block) bool {
+        return this.statements.isEmpty();
     }
 };
 
