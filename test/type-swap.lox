@@ -1,0 +1,10 @@
+var x = 42;
+var y = "hey!";
+for (var i = 0; i < 10; i = i + 1) {
+    x = x + x;
+    y = y + y;
+    var temp = x;
+    x = y;
+    y = temp;
+}
+print x;
