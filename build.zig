@@ -14,6 +14,16 @@ pub fn build(b: *std.Build) void {
     exe.linkSystemLibrary2("LLVM", .{ .needed = true });
     exe.linkSystemLibrary2("c", .{ .needed = true });
 
+    const runtime = b.addStaticLibrary(.{
+        .name = "llox_runtime",
+        .root_source_file = b.path("src/runtime.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    runtime.bundle_compiler_rt = true;
+    b.installArtifact(runtime);
+    runtime.linkSystemLibrary2("c", .{ .needed = true });
+
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
     if (b.args) |args| {

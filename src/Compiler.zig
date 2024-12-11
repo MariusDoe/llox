@@ -18,6 +18,9 @@ symbol_values: std.ArrayList(Value),
 malloc: ExternalFunction,
 exit: ExternalFunction,
 printf: ExternalFunction,
+allocate_object: ExternalFunction,
+get_property: ExternalFunction,
+set_property: ExternalFunction,
 
 empty_constructor: Value,
 
@@ -54,9 +57,12 @@ pub fn init(mir: MIR.Tree, object_file_path: [:0]const u8, allocator: std.mem.Al
         .malloc = .{},
         .exit = .{},
         .printf = .{},
+        .allocate_object = .{},
+        .get_property = .{},
+        .set_property = .{},
         .empty_constructor = null,
     };
-    this.addLibC();
+    this.addExternalFunctions();
     return this;
 }
 
@@ -81,22 +87,28 @@ pub fn compile(this: *Compiler) !void {
     ));
 }
 
-fn declareLibCFunction(this: *Compiler, name: [:0]const u8, return_type: Type, parameters: []Type, is_varargs: llvm.LLVMBool) ExternalFunction {
+fn declareExternalFunction(this: *Compiler, name: [:0]const u8, return_type: Type, parameters: []Type, is_varargs: llvm.LLVMBool) ExternalFunction {
     const typ = llvm.LLVMFunctionType(return_type, parameters.ptr, @intCast(parameters.len), is_varargs);
     const function = llvm.LLVMAddFunction(this.module, name, typ);
     llvm.LLVMSetFunctionCallConv(function, llvm.LLVMCCallConv);
     return .{ .function = function, .typ = typ };
 }
 
-fn addLibC(this: *Compiler) void {
+fn addExternalFunctions(this: *Compiler) void {
     const i32_type = llvm.LLVMInt32TypeInContext(this.llvm_context);
     const void_type = llvm.LLVMVoidTypeInContext(this.llvm_context);
     var malloc_parameters = [_]Type{this.intType()};
-    this.malloc = this.declareLibCFunction("malloc", this.ptrType(), &malloc_parameters, llvm_false);
+    this.malloc = this.declareExternalFunction("malloc", this.ptrType(), &malloc_parameters, llvm_false);
     var exit_parameters = [_]Type{i32_type};
-    this.exit = this.declareLibCFunction("exit", void_type, &exit_parameters, llvm_false);
+    this.exit = this.declareExternalFunction("exit", void_type, &exit_parameters, llvm_false);
     var printf_parameters = [_]Type{this.ptrType()};
-    this.printf = this.declareLibCFunction("printf", i32_type, &printf_parameters, llvm_true);
+    this.printf = this.declareExternalFunction("printf", i32_type, &printf_parameters, llvm_true);
+    var allocate_object_parameters = [_]Type{this.ptrType()};
+    this.allocate_object = this.declareExternalFunction("allocateObject", this.ptrType(), &allocate_object_parameters, llvm_false);
+    var get_property_parameters = [_]Type{ this.ptrType(), this.intType() };
+    this.get_property = this.declareExternalFunction("getProperty", this.intType(), &get_property_parameters, llvm_false);
+    var set_property_parameters = [_]Type{ this.ptrType(), this.intType(), this.intType() };
+    this.set_property = this.declareExternalFunction("setProperty", void_type, &set_property_parameters, llvm_false);
 }
 
 fn getDefaultTargetMachine(this: *Compiler) !llvm.LLVMTargetMachineRef {
@@ -382,8 +394,9 @@ fn emptyConstructor(this: *Compiler) !Value {
     return this.empty_constructor;
 }
 
-fn allocateObject(this: *Compiler) Value {
-    return this.allocate(1);
+fn allocateObject(this: *Compiler, class: Value) Value {
+    var arguments = [_]Value{class};
+    return llvm.LLVMBuildCall2(this.builder, this.allocate_object.typ, this.allocate_object.function, &arguments[0], arguments.len, "");
 }
 
 fn compileVtable(this: *Compiler, has_superclass: bool, methods: std.ArrayList(CompiledMethod)) !Value {
@@ -679,9 +692,8 @@ fn compileCall(this: *Compiler, call_closure: MIR.Call) !Value {
 
 fn compileDot(this: *Compiler, dot: MIR.Dot) !Value {
     const lhs = try this.compileExpressionRef(dot.lhs);
-    // TODO
-    _ = .{ this, lhs };
-    unreachable;
+    var arguments = [_]Value{ lhs, this.intLiteral(dot.rhs.id) };
+    return llvm.LLVMBuildCall2(this.builder, this.get_property.typ, this.get_property.function, &arguments[0], arguments.len, "");
 }
 
 fn compileAssignSymbol(this: *Compiler, assign_symbol: MIR.AssignSymbol) !Value {
@@ -692,9 +704,11 @@ fn compileAssignSymbol(this: *Compiler, assign_symbol: MIR.AssignSymbol) !Value 
 }
 
 fn compileAssignDot(this: *Compiler, assign_dot: MIR.AssignDot) !Value {
-    // TODO
-    _ = .{ this, assign_dot };
-    unreachable;
+    const lhs = try this.compileExpressionRef(assign_dot.lhs.lhs);
+    const rhs = try this.compileExpressionRef(assign_dot.rhs);
+    var arguments = [_]Value{ lhs, this.intLiteral(assign_dot.lhs.rhs.id), rhs };
+    _ = llvm.LLVMBuildCall2(this.builder, this.set_property.typ, this.set_property.function, &arguments[0], arguments.len, "");
+    return rhs;
 }
 
 fn compileNil(this: *Compiler) Value {
@@ -955,13 +969,14 @@ fn llvmCall(result: c_int) !void {
 const true_encoding = 0xfffffffffffffffd;
 const false_encoding = 0xfffffffffffffffe;
 const nil_encoding = 0xffffffffffffffff;
-const heap_tag = 0xfff0000000000000;
-const object_tag = 0;
-const string_tag = 1;
-const closure_tag = 2;
-const object_heap_tag = heap_tag | object_tag;
-const string_heap_tag = heap_tag | string_tag;
-const closure_heap_tag = heap_tag | closure_tag;
+pub const heap_tag = 0xfff0000000000000;
+pub const object_tag = 0;
+pub const string_tag = 1;
+pub const closure_tag = 2;
+pub const object_heap_tag = heap_tag | object_tag;
+pub const string_heap_tag = heap_tag | string_tag;
+pub const closure_heap_tag = heap_tag | closure_tag;
+pub const heap_tag_mask = ~@as(usize, object_heap_tag | string_heap_tag | closure_heap_tag);
 const function_context_parameter_index = 0;
 const function_parameters_start_index = 1;
 const closure_code_pointer_index = 0;
