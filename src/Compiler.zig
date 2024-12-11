@@ -158,35 +158,35 @@ fn compileStatement(this: *Compiler, statement: MIR.Statement) anyerror!void {
 fn compileDeclareSymbol(this: *Compiler, ref: MIR.SymbolRef) !void {
     const symbol = this.mir.symbols.at(ref);
     switch (symbol.kind) {
-        .variable => |_| this.compileDeclareVariable(ref.index, symbol.flags),
-        .function => |function| try this.compileDeclareFunction(function, ref.index, symbol.flags),
-        .class => |class| try this.compileDeclareClass(class, ref.index, symbol.flags),
+        .variable => |_| this.compileDeclareVariable(ref, symbol.flags),
+        .function => |function| try this.compileDeclareFunction(function, ref, symbol.flags),
+        .class => |class| try this.compileDeclareClass(class, ref, symbol.flags),
         .upvalue => unreachable,
         .context => unreachable,
         .method_class => unreachable,
     }
 }
 
-fn createSymbolStorage(this: *Compiler, symbol_index: usize, flags: MIR.SymbolFlags) Value {
+fn createSymbolStorage(this: *Compiler, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags) Value {
     // TODO: add globals and single-write variables (without alloca)
     const value = if (flags.contains(.downvalue))
         this.allocate(1)
     else
         llvm.LLVMBuildAlloca(this.builder, this.intType(), "");
-    this.symbol_values.items[symbol_index] = value;
+    this.symbolValue(symbol).* = value;
     return value;
 }
 
-fn compileDeclareVariable(this: *Compiler, symbol_index: usize, flags: MIR.SymbolFlags) void {
-    _ = this.createSymbolStorage(symbol_index, flags);
+fn compileDeclareVariable(this: *Compiler, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags) void {
+    _ = this.createSymbolStorage(symbol, flags);
 }
 
-fn defineSymbol(this: *Compiler, symbol_index: usize, flags: MIR.SymbolFlags, value: Value) void {
-    const storage = this.createSymbolStorage(symbol_index, flags);
+fn defineSymbol(this: *Compiler, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags, value: Value) void {
+    const storage = this.createSymbolStorage(symbol, flags);
     _ = llvm.LLVMBuildStore(this.builder, value, storage);
 }
 
-fn compileDeclareFunction(this: *Compiler, ref: MIR.FunctionRef, symbol_index: usize, flags: MIR.SymbolFlags) !void {
+fn compileDeclareFunction(this: *Compiler, ref: MIR.FunctionRef, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags) !void {
     const start_block = this.currentBlock();
     const mir_function = this.mir.functions.at(ref);
     const upvalues_offset = function_upvalues_offset;
@@ -195,7 +195,7 @@ fn compileDeclareFunction(this: *Compiler, ref: MIR.FunctionRef, symbol_index: u
     this.appendTo(start_block);
     const closure = this.buildClosureLiteral(llvm_function, closure_type, mir_function.upvalues, upvalues_offset);
     const dyn = this.fromAddress(closure, closure_heap_tag);
-    this.defineSymbol(symbol_index, flags, dyn);
+    this.defineSymbol(symbol, flags, dyn);
 }
 
 fn declareFunctionUpvalues(this: *Compiler, upvalues: MIR.Tree.Symbols.ListStart, upvalues_offset: usize) void {
@@ -242,7 +242,7 @@ fn getCurrentFunctionParameter(this: *Compiler, index: usize) Value {
 
 fn declareParameter(this: *Compiler, parameter: MIR.SymbolRef, parameter_index: usize) void {
     const value = this.getCurrentFunctionParameter(parameter_index);
-    this.defineSymbol(parameter.index, this.mir.symbols.at(parameter).flags, value);
+    this.defineSymbol(parameter, this.mir.symbols.at(parameter).flags, value);
 }
 
 fn declareUpvalues(this: *Compiler, closure: Value, upvalues: MIR.Tree.Symbols.ListStart, upvalues_offset: usize) void {
@@ -255,7 +255,7 @@ fn declareUpvalues(this: *Compiler, closure: Value, upvalues: MIR.Tree.Symbols.L
 
 fn declareUpvalue(this: *Compiler, closure: Value, upvalue: MIR.SymbolRef, upvalue_index: usize) void {
     const value = this.loadPtrArrayElement(closure, upvalue_index);
-    this.symbol_values.items[upvalue.index] = value;
+    this.symbolValue(upvalue).* = value;
 }
 
 fn buildClosureLiteral(this: *Compiler, llvm_function: Value, closure_type: Type, upvalues: MIR.Tree.Symbols.ListStart, upvalues_offset: usize) Value {
@@ -264,17 +264,17 @@ fn buildClosureLiteral(this: *Compiler, llvm_function: Value, closure_type: Type
     var index: usize = upvalues_offset;
     var iter = this.mir.symbols.iterate(upvalues);
     while (iter.next()) |upvalue| : (index += 1) {
-        const value = this.symbol_values.items[upvalue.kind.upvalue.original.index];
+        const value = this.symbolValue(upvalue.kind.upvalue.original).*;
         this.storePtrArrayElement(heap_function, index, value);
     }
     return heap_function;
 }
 
-fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol_index: usize, flags: MIR.SymbolFlags) !void {
+fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags) !void {
     const start_block = this.currentBlock();
     const mir_class = this.mir.classes.at(ref);
     const superclass_ref = mir_class.superclass.asNullable();
-    const superclass = if (superclass_ref) |symbol| this.symbol_values.items[symbol.index] else null;
+    const superclass = if (superclass_ref) |superclass_symbol| this.symbolValue(superclass_symbol).* else null;
     const upvalues_offset: usize = if (superclass) |_|
         class_upvalues_offset_with_superclass
     else
@@ -304,7 +304,7 @@ fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol_index: usize, 
         this.storePtrArrayElement(class, class_superclass_index, value);
     }
     const dyn = this.fromAddress(class, closure_heap_tag);
-    this.defineSymbol(symbol_index, flags, dyn);
+    this.defineSymbol(symbol, flags, dyn);
 }
 
 const CompiledMethod = struct {
@@ -573,7 +573,7 @@ fn compileIsTruthy(this: *Compiler, is_truthy: MIR.Unary) !Value {
 }
 
 fn compileSuper(this: *Compiler, super: MIR.Super) !Value {
-    const context = this.symbol_values.items[super.method_context.index];
+    const context = this.symbolValue(super.method_context).*;
     const this_object = this.loadPtrArrayElement(context, method_this_index);
     const class = this.loadPtrArrayElement(context, method_class_index);
     const superclass = this.loadPtrArrayElement(class, class_superclass_index);
@@ -680,7 +680,7 @@ fn compileDot(this: *Compiler, dot: MIR.Dot) !Value {
 
 fn compileAssignSymbol(this: *Compiler, assign_symbol: MIR.AssignSymbol) !Value {
     const rhs = try this.compileExpressionRef(assign_symbol.rhs);
-    const lhs = this.symbol_values.items[assign_symbol.lhs.index];
+    const lhs = this.symbolValue(assign_symbol.lhs).*;
     _ = llvm.LLVMBuildStore(this.builder, rhs, lhs);
     return rhs;
 }
@@ -729,7 +729,7 @@ fn compileFromString(this: *Compiler, from_string: MIR.Unary) !Value {
 }
 
 fn compileSymbol(this: *Compiler, symbol: MIR.SymbolRef) Value {
-    const storage = this.symbol_values.items[symbol.index];
+    const storage = this.symbolValue(symbol).*;
     return llvm.LLVMBuildLoad2(this.builder, this.intType(), storage, "");
 }
 
@@ -796,7 +796,7 @@ fn assertIsObject(this: *Compiler, int: Value) void {
 }
 
 fn compileThis(this: *Compiler, context_member: MIR.ContextMember) Value {
-    const context = this.symbol_values.items[context_member.context.index];
+    const context = this.symbolValue(context_member.context).*;
     return this.loadPtrArrayElement(context, method_this_index);
 }
 
@@ -857,6 +857,10 @@ fn allocate(this: *Compiler, num_words: usize) Value {
     const word_size = 8;
     var arguments = [_]Value{this.intLiteral(num_words * word_size)};
     return llvm.LLVMBuildCall2(this.builder, this.malloc.typ, this.malloc.function, &arguments[0], arguments.len, "");
+}
+
+fn symbolValue(this: *Compiler, ref: MIR.SymbolRef) *Value {
+    return &this.symbol_values.items[ref.index];
 }
 
 fn isFalsy(this: *Compiler, value: Value) Value {
