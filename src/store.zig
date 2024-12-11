@@ -19,6 +19,10 @@ pub fn RefStore(T: type) type {
             this.array.deinit();
         }
 
+        pub fn len(this: This) usize {
+            return this.array.items.len;
+        }
+
         pub fn add(this: *This, value: T) !Ref {
             try this.array.append(value);
             return .{ .index = this.array.items.len };
@@ -56,6 +60,10 @@ pub fn LinkedRefStore(T: type) type {
             this.inner.deinit();
         }
 
+        pub fn len(this: This) usize {
+            return this.inner.len();
+        }
+
         pub fn add(this: *This, value: T) !Ref {
             const ref = try this.inner.add(.{
                 .value = value,
@@ -86,6 +94,15 @@ pub fn LinkedRefStore(T: type) type {
 
         pub fn at(this: This, ref: Ref) *T {
             return &this.elementAt(ref).value;
+        }
+
+        pub fn listLen(this: This, list: ListStart) usize {
+            var list_len: usize = 0;
+            var iter = This.iterate(this, list);
+            while (iter.next()) |_| {
+                list_len += 1;
+            }
+            return list_len;
         }
 
         pub fn iterate(this: This, list: ListStart) ListIterator {
@@ -137,10 +154,16 @@ pub fn LinkedRefStore(T: type) type {
             store: This,
             current: Ref.Optional,
 
+            pub fn nextRef(this: *ListIterator) Ref.Optional {
+                const ref = this.current;
+                if (this.store.getElement(ref)) |element| {
+                    this.current = element.next;
+                }
+                return ref;
+            }
+
             pub fn next(this: *ListIterator) ?*T {
-                const element = this.store.getElement(this.current) orelse return null;
-                this.current = element.next;
-                return &element.value;
+                return this.store.get(this.nextRef());
             }
         };
     };

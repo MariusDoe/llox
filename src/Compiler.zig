@@ -1,0 +1,760 @@
+const std = @import("std");
+const llvm = @import("llvm.zig").llvm;
+const MIR = @import("MIR.zig");
+const Parser = @import("Parser.zig");
+
+const Compiler = @This();
+
+allocator: std.mem.Allocator,
+mir: MIR.Tree,
+object_file_path: [:0]const u8,
+llvm_context: llvm.LLVMContextRef,
+module: llvm.LLVMModuleRef,
+builder: llvm.LLVMBuilderRef,
+llvm_error: [*c]u8,
+
+symbol_values: std.ArrayList(Value),
+
+malloc: ExternalFunction,
+exit: ExternalFunction,
+printf: ExternalFunction,
+
+const Value = llvm.LLVMValueRef;
+const Block = llvm.LLVMBasicBlockRef;
+const Type = llvm.LLVMTypeRef;
+
+const ExternalFunction = struct {
+    function: Value = null,
+    typ: Type = null,
+};
+
+const Error = error{
+    llvm_error,
+};
+
+pub fn init(mir: MIR.Tree, object_file_path: [:0]const u8, allocator: std.mem.Allocator) !Compiler {
+    const llvm_context = llvm.LLVMContextCreate();
+    const module = llvm.LLVMModuleCreateWithNameInContext("lox", llvm_context);
+    const builder = llvm.LLVMCreateBuilderInContext(llvm_context);
+    try llvmCall(llvm.LLVMInitializeNativeTarget());
+    try llvmCall(llvm.LLVMInitializeNativeAsmPrinter());
+    var symbol_values = std.ArrayList(Value).init(allocator);
+    try symbol_values.resize(mir.symbols.len() + 1);
+    var this = Compiler{
+        .allocator = allocator,
+        .mir = mir,
+        .object_file_path = object_file_path,
+        .llvm_context = llvm_context,
+        .module = module,
+        .builder = builder,
+        .llvm_error = null,
+        .symbol_values = symbol_values,
+        .malloc = .{},
+        .exit = .{},
+        .printf = .{},
+    };
+    this.addLibC();
+    return this;
+}
+
+pub fn deinit(this: Compiler) void {
+    this.symbol_values.deinit();
+    llvm.LLVMDisposeBuilder(this.builder);
+    llvm.LLVMDisposeModule(this.module);
+    llvm.LLVMContextDispose(this.llvm_context);
+}
+
+pub fn compile(this: *Compiler) !void {
+    const machine = try this.getDefaultTargetMachine();
+    try this.compileProgram();
+    llvm.LLVMDumpModule(this.module);
+    try llvmCall(llvm.LLVMVerifyModule(this.module, llvm.LLVMReturnStatusAction, &this.llvm_error));
+    try llvmCall(llvm.LLVMTargetMachineEmitToFile(
+        machine,
+        this.module,
+        this.object_file_path.ptr,
+        llvm.LLVMObjectFile,
+        &this.llvm_error,
+    ));
+}
+
+fn declareLibCFunction(this: *Compiler, name: [:0]const u8, return_type: Type, parameters: []Type, is_varargs: llvm.LLVMBool) ExternalFunction {
+    const typ = llvm.LLVMFunctionType(return_type, parameters.ptr, @intCast(parameters.len), is_varargs);
+    const function = llvm.LLVMAddFunction(this.module, name, typ);
+    llvm.LLVMSetFunctionCallConv(function, llvm.LLVMCCallConv);
+    return .{ .function = function, .typ = typ };
+}
+
+fn addLibC(this: *Compiler) void {
+    const i32_type = llvm.LLVMInt32TypeInContext(this.llvm_context);
+    const void_type = llvm.LLVMVoidTypeInContext(this.llvm_context);
+    var malloc_parameters = [_]Type{this.intType()};
+    this.malloc = this.declareLibCFunction("malloc", this.ptrType(), &malloc_parameters, llvm_false);
+    var exit_parameters = [_]Type{i32_type};
+    this.exit = this.declareLibCFunction("exit", void_type, &exit_parameters, llvm_false);
+    var printf_parameters = [_]Type{this.ptrType()};
+    this.printf = this.declareLibCFunction("printf", i32_type, &printf_parameters, llvm_true);
+}
+
+fn getDefaultTargetMachine(this: *Compiler) !llvm.LLVMTargetMachineRef {
+    const target_triple = llvm.LLVMGetDefaultTargetTriple();
+    var target: llvm.LLVMTargetRef = null;
+    try llvmCall(llvm.LLVMGetTargetFromTriple(target_triple, &target, &this.llvm_error));
+    const cpu = "generic";
+    const features = "";
+    return llvm.LLVMCreateTargetMachine(
+        target,
+        target_triple,
+        cpu,
+        features,
+        llvm.LLVMCodeGenLevelDefault,
+        llvm.LLVMRelocDefault,
+        llvm.LLVMCodeModelDefault,
+    );
+}
+
+fn compileProgram(this: *Compiler) !void {
+    this.addMainFunction();
+    try this.compileStatements(this.mir.program);
+    this.callExit(0);
+    _ = llvm.LLVMBuildRet(this.builder, llvm.LLVMConstInt(llvm.LLVMInt32TypeInContext(this.llvm_context), 0, llvm_false));
+}
+
+fn callExit(this: *Compiler, code: usize) void {
+    const int_type = llvm.LLVMInt32TypeInContext(this.llvm_context);
+    var arguments = [_]Value{llvm.LLVMConstInt(int_type, code, llvm_false)};
+    _ = llvm.LLVMBuildCall2(this.builder, this.exit.typ, this.exit.function, &arguments[0], arguments.len, "");
+}
+
+fn addMainFunction(this: *Compiler) void {
+    const int_type = llvm.LLVMInt32TypeInContext(this.llvm_context);
+    const function_type = llvm.LLVMFunctionType(int_type, null, 0, llvm_false);
+    const function = llvm.LLVMAddFunction(this.module, "main", function_type);
+    _ = this.appendBlock(function);
+}
+
+fn compileStatements(this: *Compiler, statements: MIR.StatementsList) !void {
+    var iter = this.mir.statements.iterate(statements);
+    while (iter.next()) |statement| {
+        try this.compileStatement(statement.*);
+    }
+}
+
+fn compileStatement(this: *Compiler, statement: MIR.Statement) anyerror!void {
+    switch (statement) {
+        .decl_symbol => |symbol| try this.compileDeclareSymbol(symbol),
+        .stmt_if => |if_statement| try this.compileIf(if_statement),
+        .stmt_while => |while_statement| try this.compileWhile(while_statement),
+        .stmt_return => |unary| try this.compileReturn(unary),
+        .stmt_print => |unary| try this.compilePrint(unary),
+        .stmt_block => |block| try this.compileStatements(block.statements),
+        .stmt_expr => |expression| _ = try this.compileExpressionRef(expression),
+    }
+}
+
+fn compileDeclareSymbol(this: *Compiler, ref: MIR.SymbolRef) !void {
+    const symbol = this.mir.symbols.at(ref);
+    switch (symbol.kind) {
+        .variable => |_| this.compileDeclareVariable(ref.index, symbol.flags),
+        .function => |function| try this.compileDeclareFunction(function, ref.index, symbol.flags),
+        .class => |class| this.compileDeclareClass(class, ref.index, symbol.flags),
+        .upvalue => unreachable,
+        .context => unreachable,
+        .method_class => unreachable,
+    }
+}
+
+fn createSymbolStorage(this: *Compiler, symbol_index: usize, flags: MIR.SymbolFlags) Value {
+    // TODO: add globals and single-write variables (without alloca)
+    const value = if (flags.contains(.downvalue))
+        this.allocate(1)
+    else
+        llvm.LLVMBuildAlloca(this.builder, this.intType(), "");
+    this.symbol_values.items[symbol_index] = value;
+    return value;
+}
+
+fn compileDeclareVariable(this: *Compiler, symbol_index: usize, flags: MIR.SymbolFlags) void {
+    _ = this.createSymbolStorage(symbol_index, flags);
+}
+
+fn defineSymbol(this: *Compiler, symbol_index: usize, flags: MIR.SymbolFlags, value: Value) void {
+    const storage = this.createSymbolStorage(symbol_index, flags);
+    _ = llvm.LLVMBuildStore(this.builder, value, storage);
+}
+
+fn compileDeclareFunction(this: *Compiler, ref: MIR.FunctionRef, symbol_index: usize, flags: MIR.SymbolFlags) !void {
+    const start_block = this.currentBlock();
+    const mir_function = this.mir.functions.at(ref);
+    const num_parameters = this.mir.symbols.listLen(mir_function.parameters);
+    const llvm_function = try this.newFunction("", num_parameters);
+    this.declareParameters(mir_function.*);
+    const closure_type = this.closureType(mir_function.*);
+    this.declareUpvalues(mir_function.*, closure_type);
+    try this.compileStatements(mir_function.body);
+    this.appendTo(start_block);
+    const closure = this.buildClosureLiteral(llvm_function, mir_function.*, closure_type);
+    const dyn = this.fromAddress(closure, closure_address_start);
+    this.defineSymbol(symbol_index, flags, dyn);
+}
+
+fn closureType(this: *Compiler, function: MIR.Function) Type {
+    const num_upvalues = this.mir.symbols.listLen(function.upvalues);
+    return llvm.LLVMArrayType(this.ptrType(), @intCast(1 + num_upvalues));
+}
+
+fn declareParameters(this: *Compiler, mir_function: MIR.Function) void {
+    this.declareParameter(mir_function.context, 0);
+    var index: usize = 1; // skip context
+    var iter = this.mir.symbols.iterate(mir_function.parameters);
+    while (iter.nextRef().asNullable()) |parameter| : (index += 1) {
+        this.declareParameter(parameter, index);
+    }
+}
+
+fn declareParameter(this: *Compiler, parameter: MIR.SymbolRef, parameter_index: usize) void {
+    const value = llvm.LLVMGetParam(this.currentFunction(), @intCast(parameter_index));
+    this.defineSymbol(parameter.index, this.mir.symbols.at(parameter).flags, value);
+}
+
+fn declareUpvalues(this: *Compiler, mir_function: MIR.Function, closure_type: Type) void {
+    var iter = this.mir.symbols.iterate(mir_function.upvalues);
+    var index: usize = 0;
+    while (iter.nextRef().asNullable()) |upvalue| : (index += 1) {
+        this.declareUpvalue(upvalue, index, closure_type);
+    }
+}
+
+fn declareUpvalue(this: *Compiler, upvalue: MIR.SymbolRef, upvalue_index: usize, closure_type: Type) void {
+    const context = llvm.LLVMGetParam(this.currentFunction(), 0);
+    const storage = this.arrayElementReference(context, closure_type, upvalue_index + 1);
+    const value = llvm.LLVMBuildLoad2(this.builder, this.ptrType(), storage, "");
+    this.symbol_values.items[upvalue.index] = value;
+}
+
+fn arrayElementReference(this: *Compiler, array: Value, typ: Type, index: usize) Value {
+    var indices = [_]Value{ this.intLiteral(0), this.intLiteral(index) };
+    return llvm.LLVMBuildGEP2(this.builder, typ, array, &indices[0], indices.len, "");
+}
+
+fn buildClosureLiteral(this: *Compiler, llvm_function: Value, mir_function: MIR.Function, closure_type: Type) Value {
+    const heap_function = this.allocate(llvm.LLVMGetArrayLength(closure_type));
+    const code_pointer = this.arrayElementReference(heap_function, closure_type, 0);
+    _ = llvm.LLVMBuildStore(this.builder, llvm_function, code_pointer);
+    var index: usize = 1;
+    var iter = this.mir.symbols.iterate(mir_function.upvalues);
+    while (iter.next()) |upvalue| : (index += 1) {
+        const value = this.symbol_values.items[upvalue.kind.upvalue.original.index];
+        const upvalue_pointer = this.arrayElementReference(heap_function, closure_type, index);
+        _ = llvm.LLVMBuildStore(this.builder, value, upvalue_pointer);
+    }
+    return heap_function;
+}
+
+fn compileDeclareClass(this: *Compiler, class: MIR.ClassRef, symbol_index: usize, flags: MIR.SymbolFlags) void {
+    // TODO
+    _ = .{ this, class, symbol_index, flags };
+    unreachable;
+}
+
+fn compileIf(this: *Compiler, if_statement: MIR.If) !void {
+    const condition = try this.compileExpressionRef(if_statement.condition);
+    const start_block = this.currentBlock();
+    const join_block = this.newBlock();
+    const true_block = this.newBlock();
+    try this.compileStatements(if_statement.true_body);
+    _ = llvm.LLVMBuildBr(this.builder, join_block);
+    const false_block = this.newBlock();
+    try this.compileStatements(if_statement.false_body);
+    _ = llvm.LLVMBuildBr(this.builder, join_block);
+    this.appendTo(start_block);
+    _ = llvm.LLVMBuildCondBr(this.builder, condition, true_block, false_block);
+    this.appendTo(join_block);
+}
+
+fn compileWhile(this: *Compiler, while_statement: MIR.While) !void {
+    const end_block = this.newBlock();
+    const body_block = this.newBlock();
+    const check_block = this.newBlock();
+    const condition = try this.compileExpressionRef(while_statement.condition);
+    _ = llvm.LLVMBuildCondBr(this.builder, condition, body_block, end_block);
+    this.appendTo(body_block);
+    try this.compileStatements(while_statement.body);
+    _ = llvm.LLVMBuildBr(this.builder, check_block);
+    this.appendTo(end_block);
+}
+
+fn compileReturn(this: *Compiler, value: MIR.Unary) !void {
+    const rhs = try this.compileExpressionRef(value.rhs);
+    _ = llvm.LLVMBuildRet(this.builder, rhs);
+}
+
+fn compilePrint(this: *Compiler, value: MIR.Unary) !void {
+    const rhs = try this.compileExpressionRef(value.rhs);
+    // TODO: support values other than doubles
+    const double = this.castToDouble(rhs);
+    const format = llvm.LLVMBuildGlobalStringPtr(this.builder, "%f\n", "");
+    var arguments = [_]Value{ format, double };
+    _ = llvm.LLVMBuildCall2(this.builder, this.printf.typ, this.printf.function, &arguments[0], arguments.len, "");
+}
+
+fn compileExpressionRef(this: *Compiler, ref: MIR.ExpressionRef) !Value {
+    return try this.compileExpression(this.mir.expressions.at(ref).*);
+}
+
+fn compileExpression(this: *Compiler, expression: MIR.Expression) anyerror!Value {
+    return switch (expression) {
+        .bool_eq_dyn_dyn => |binary| try this.compileEq(binary),
+        .bool_ne_dyn_dyn => |binary| try this.compileNe(binary),
+        .bool_lt_num_num => |binary| try this.compileLt(binary),
+        .bool_le_num_num => |binary| try this.compileLe(binary),
+        .bool_gt_num_num => |binary| try this.compileGt(binary),
+        .bool_ge_num_num => |binary| try this.compileGe(binary),
+        .bool_not_dyn => |unary| try this.compileNot(unary),
+        .bool_literal => |boolean| this.compileBool(boolean),
+        .bool_is_truthy_dyn => |unary| try this.compileIsTruthy(unary),
+        .closure_super => |super| try this.compileSuper(super),
+        .closure_from_dyn => |cast_to_closure| try this.compileCastToClosure(cast_to_closure),
+        .dyn_add_dyn_dyn => |binary| try this.compileAdd(binary),
+        .dyn_and_dyn_dyn => |binary| try this.compileAnd(binary),
+        .dyn_or_dyn_dyn => |binary| try this.compileOr(binary),
+        .dyn_call_closure_dyn => |call| try this.compileCall(call),
+        .dyn_dot_obj => |dot| try this.compileDot(dot),
+        .dyn_assign_symbol_dyn => |assign_symbol| try this.compileAssignSymbol(assign_symbol),
+        .dyn_assign_dot_obj_dyn => |assign_dot| try this.compileAssignDot(assign_dot),
+        .dyn_nil_literal => this.compileNil(),
+        .dyn_from_bool => |unary| try this.compileFromBool(unary),
+        .dyn_from_closure => |unary| try this.compileFromClosure(unary),
+        .dyn_from_obj => |unary| try this.compileFromObject(unary),
+        .dyn_from_num => |unary| try this.compileFromNumber(unary),
+        .dyn_from_str => |unary| try this.compileFromString(unary),
+        .dyn_symbol => |symbol_ref| this.compileSymbol(symbol_ref),
+        .num_sub_num_num => |binary| try this.compileSub(binary),
+        .num_mul_num_num => |binary| try this.compileMul(binary),
+        .num_div_num_num => |binary| try this.compileDiv(binary),
+        .num_literal => |number| this.compileNumber(number),
+        .num_from_dyn => |cast| try this.compileCastToNumber(cast),
+        .num_neg_num => |unary| try this.compileNeg(unary),
+        .obj_from_dyn => |cast| try this.compileCastToObject(cast),
+        .obj_this => |context_member| this.compileThis(context_member),
+        .str_literal => |string| this.compileString(string),
+    };
+}
+
+fn compileDynComparison(
+    this: *Compiler,
+    binary: MIR.Binary,
+    double_predicate: llvm.LLVMRealPredicate,
+    int_predicate: llvm.LLVMIntPredicate,
+) !Value {
+    const lhs = try this.compileExpressionRef(binary.lhs);
+    const rhs = try this.compileExpressionRef(binary.rhs);
+    const double_lhs = this.castToDouble(lhs);
+    const double_rhs = this.castToDouble(lhs);
+    const double_eq = llvm.LLVMBuildFCmp(this.builder, double_predicate, double_lhs, double_rhs, "");
+    const int_lhs = this.castToInt(lhs);
+    const int_rhs = this.castToInt(rhs);
+    const int_eq = llvm.LLVMBuildICmp(this.builder, int_predicate, int_lhs, int_rhs, "");
+    const lhs_is_number = this.isNumber(int_lhs);
+    const rhs_is_number = this.isNumber(int_rhs);
+    const both_number = llvm.LLVMBuildAnd(this.builder, lhs_is_number, rhs_is_number, "");
+    return llvm.LLVMBuildSelect(this.builder, both_number, double_eq, int_eq, "");
+}
+
+fn compileEq(this: *Compiler, eq: MIR.Binary) !Value {
+    return try this.compileDynComparison(eq, llvm.LLVMRealUEQ, llvm.LLVMIntEQ);
+}
+
+fn compileNe(this: *Compiler, ne: MIR.Binary) !Value {
+    return try this.compileDynComparison(ne, llvm.LLVMRealUNE, llvm.LLVMIntNE);
+}
+
+fn compileNumberComparison(
+    this: *Compiler,
+    binary: MIR.Binary,
+    predicate: llvm.LLVMRealPredicate,
+) !Value {
+    const lhs = try this.compileExpressionRef(binary.lhs);
+    const rhs = try this.compileExpressionRef(binary.rhs);
+    return llvm.LLVMBuildFCmp(this.builder, predicate, lhs, rhs, "");
+}
+
+fn compileLt(this: *Compiler, lt: MIR.Binary) !Value {
+    return try this.compileNumberComparison(lt, llvm.LLVMRealULT);
+}
+
+fn compileLe(this: *Compiler, le: MIR.Binary) !Value {
+    return try this.compileNumberComparison(le, llvm.LLVMRealULE);
+}
+
+fn compileGt(this: *Compiler, gt: MIR.Binary) !Value {
+    return try this.compileNumberComparison(gt, llvm.LLVMRealUGT);
+}
+
+fn compileGe(this: *Compiler, ge: MIR.Binary) !Value {
+    return try this.compileNumberComparison(ge, llvm.LLVMRealUGE);
+}
+
+fn compileNot(this: *Compiler, not: MIR.Unary) !Value {
+    const rhs = try this.compileExpressionRef(not.rhs);
+    return this.isFalsy(rhs);
+}
+
+fn compileBool(this: *Compiler, boolean: MIR.Boolean) Value {
+    return this.castToInt(this.intLiteral(if (boolean.value) true_encoding else false_encoding));
+}
+
+fn compileIsTruthy(this: *Compiler, is_truthy: MIR.Unary) !Value {
+    const rhs = try this.compileExpressionRef(is_truthy.rhs);
+    return this.isTruthy(rhs);
+}
+
+fn compileSuper(this: *Compiler, super: MIR.Super) !Value {
+    // TODO
+    _ = this;
+    _ = super;
+    unreachable;
+}
+
+fn compileCastToClosure(this: *Compiler, to_closure: MIR.CastToClosure) !Value {
+    const rhs = try this.compileExpressionRef(to_closure.rhs);
+    const int = this.castToInt(rhs);
+    if (to_closure.checked) {
+        this.assertIsClosure(int);
+    }
+    const ptr = this.castToAddress(int, closure_address_start);
+    if (to_closure.checked) {
+        this.assertHasNumArguments(ptr, to_closure.num_arguments);
+    }
+    return ptr;
+}
+
+fn assertIsClosure(this: *Compiler, int: Value) void {
+    // TODO
+    _ = .{ this, int };
+    // unreachable;
+}
+
+fn assertHasNumArguments(this: *Compiler, ptr: Value, num_arguments: usize) void {
+    // TODO
+    _ = .{ this, ptr, num_arguments };
+    // unreachable;
+}
+
+fn compileAdd(this: *Compiler, add: MIR.Binary) !Value {
+    const lhs = try this.compileExpressionRef(add.lhs);
+    const rhs = try this.compileExpressionRef(add.rhs);
+    // TODO
+    _ = .{ lhs, rhs };
+    unreachable;
+}
+
+fn compileShortCircuiting(
+    this: *Compiler,
+    binary: MIR.Binary,
+    check: fn (this: *Compiler, value: Value) Value,
+) !Value {
+    const lhs = try this.compileExpressionRef(binary.lhs);
+    const should_short_circuit = check(this, lhs);
+    const lhs_block = this.currentBlock();
+    const join_block = this.newBlock();
+    const rhs_block = this.newBlock();
+    const rhs = try this.compileExpressionRef(binary.rhs);
+    _ = llvm.LLVMBuildBr(this.builder, join_block);
+    this.appendTo(lhs_block);
+    _ = llvm.LLVMBuildCondBr(this.builder, should_short_circuit, join_block, rhs_block);
+    this.appendTo(join_block);
+    const phi = llvm.LLVMBuildPhi(this.builder, this.intType(), "");
+    var incoming_values = [_]Value{ lhs, rhs };
+    var incoming_blocks = [_]Block{ lhs_block, rhs_block };
+    llvm.LLVMAddIncoming(phi, &incoming_values[0], &incoming_blocks[0], 2);
+    return phi;
+}
+
+fn compileAnd(this: *Compiler, binary: MIR.Binary) !Value {
+    return this.compileShortCircuiting(binary, isFalsy);
+}
+
+fn compileOr(this: *Compiler, binary: MIR.Binary) !Value {
+    return this.compileShortCircuiting(binary, isTruthy);
+}
+
+fn compileCall(this: *Compiler, call_closure: MIR.Call) !Value {
+    const lhs = try this.compileExpressionRef(call_closure.lhs);
+    var arguments = std.ArrayList(Value).init(this.allocator);
+    defer arguments.deinit();
+    var parameters = std.ArrayList(Type).init(this.allocator);
+    defer parameters.deinit();
+    try arguments.append(lhs); // context
+    try parameters.append(this.ptrType());
+    var iter = this.mir.expressions.iterate(call_closure.arguments);
+    while (iter.next()) |argument| {
+        try arguments.append(try this.compileExpression(argument.*));
+        try parameters.append(this.intType());
+    }
+    const function = llvm.LLVMBuildLoad2(this.builder, this.ptrType(), lhs, "");
+    const function_type = llvm.LLVMFunctionType(this.intType(), parameters.items.ptr, @intCast(parameters.items.len), llvm_false);
+    return llvm.LLVMBuildCall2(this.builder, function_type, function, arguments.items.ptr, @intCast(arguments.items.len), "");
+}
+
+fn compileDot(this: *Compiler, dot: MIR.Dot) !Value {
+    const lhs = try this.compileExpressionRef(dot.lhs);
+    // TODO
+    _ = .{ this, lhs };
+    unreachable;
+}
+
+fn compileAssignSymbol(this: *Compiler, assign_symbol: MIR.AssignSymbol) !Value {
+    const rhs = try this.compileExpressionRef(assign_symbol.rhs);
+    const lhs = this.symbol_values.items[assign_symbol.lhs.index];
+    _ = llvm.LLVMBuildStore(this.builder, rhs, lhs);
+    return rhs;
+}
+
+fn compileAssignDot(this: *Compiler, assign_dot: MIR.AssignDot) !Value {
+    // TODO
+    _ = .{ this, assign_dot };
+    unreachable;
+}
+
+fn compileNil(this: *Compiler) Value {
+    return this.intLiteral(nil_encoding);
+}
+
+fn compileFromBool(this: *Compiler, from_bool: MIR.Unary) !Value {
+    const rhs = try this.compileExpressionRef(from_bool.rhs);
+    const int = llvm.LLVMBuildZExt(this.builder, rhs, this.intType(), "");
+    return llvm.LLVMBuildSub(this.builder, this.intLiteral(false_encoding), int, "");
+}
+
+fn fromAddress(this: *Compiler, rhs: Value, address_start: usize) Value {
+    const int = this.castToInt(rhs);
+    return llvm.LLVMBuildAdd(this.builder, int, this.intLiteral(address_start), "");
+}
+
+fn compileFromAddress(this: *Compiler, unary: MIR.Unary, address_start: usize) !Value {
+    const rhs = try this.compileExpressionRef(unary.rhs);
+    return this.fromAddress(rhs, address_start);
+}
+
+fn compileFromClosure(this: *Compiler, from_closure: MIR.Unary) !Value {
+    return try this.compileFromAddress(from_closure, closure_address_start);
+}
+
+fn compileFromObject(this: *Compiler, from_object: MIR.Unary) !Value {
+    return try this.compileFromAddress(from_object, object_address_start);
+}
+
+fn compileFromNumber(this: *Compiler, from_number: MIR.Unary) !Value {
+    const rhs = try this.compileExpressionRef(from_number.rhs);
+    return this.castToInt(rhs);
+}
+
+fn compileFromString(this: *Compiler, from_string: MIR.Unary) !Value {
+    return try this.compileFromAddress(from_string, string_address_start);
+}
+
+fn compileSymbol(this: *Compiler, symbol: MIR.SymbolRef) Value {
+    const storage = this.symbol_values.items[symbol.index];
+    return llvm.LLVMBuildLoad2(this.builder, this.intType(), storage, "");
+}
+
+fn compileSub(this: *Compiler, sub: MIR.Binary) !Value {
+    const lhs = try this.compileExpressionRef(sub.lhs);
+    const rhs = try this.compileExpressionRef(sub.rhs);
+    return llvm.LLVMBuildFSub(this.builder, lhs, rhs, "");
+}
+
+fn compileMul(this: *Compiler, mul: MIR.Binary) !Value {
+    const lhs = try this.compileExpressionRef(mul.lhs);
+    const rhs = try this.compileExpressionRef(mul.rhs);
+    return llvm.LLVMBuildFMul(this.builder, lhs, rhs, "");
+}
+
+fn compileDiv(this: *Compiler, div: MIR.Binary) !Value {
+    const lhs = try this.compileExpressionRef(div.lhs);
+    const rhs = try this.compileExpressionRef(div.rhs);
+    return llvm.LLVMBuildFDiv(this.builder, lhs, rhs, "");
+}
+
+fn compileNumber(this: *Compiler, value: MIR.Number) Value {
+    const literal = llvm.LLVMConstReal(this.doubleType(), value.value);
+    return this.castToInt(literal);
+}
+
+fn compileCastToNumber(this: *Compiler, to_number: MIR.Cast) !Value {
+    const rhs = try this.compileExpressionRef(to_number.rhs);
+    if (to_number.checked) {
+        const int = this.castToInt(rhs);
+        this.assertIsNumber(int);
+    }
+    return this.castToDouble(rhs);
+}
+
+fn assertIsNumber(this: *Compiler, int: Value) void {
+    // TODO
+    _ = .{ this, int };
+    // unreachable;
+}
+
+fn compileNeg(this: *Compiler, neg: MIR.Unary) !Value {
+    const rhs = try this.compileExpressionRef(neg.rhs);
+    return llvm.LLVMBuildFNeg(this.builder, rhs, "");
+}
+
+fn castToAddress(this: *Compiler, int: Value, address_start: usize) Value {
+    return this.castToPtr(llvm.LLVMBuildSub(this.builder, int, this.intLiteral(address_start), ""));
+}
+
+fn compileCastToObject(this: *Compiler, to_object: MIR.Cast) !Value {
+    const rhs = try this.compileExpressionRef(to_object.rhs);
+    const int = this.castToInt(rhs);
+    if (to_object.checked) {
+        this.assertIsObject(int);
+    }
+    return this.castToAddress(int, object_address_start);
+}
+
+fn assertIsObject(this: *Compiler, int: Value) void {
+    // TODO
+    _ = .{ this, int };
+    // unreachable;
+}
+
+fn compileThis(this: *Compiler, context_member: MIR.ContextMember) Value {
+    const context = this.symbol_values.items[context_member.context.index];
+    const this_pointer = this.arrayElementReference(context, llvm.LLVMArrayType(this.ptrType(), 2), 1);
+    return llvm.LLVMBuildLoad2(this.builder, this.ptrType(), this_pointer, "");
+}
+
+fn compileString(this: *Compiler, string: MIR.String) !Value {
+    const value = string.get(this.mir.source.content);
+    const c_string = try this.allocator.dupeZ(u8, value);
+    defer this.allocator.free(c_string);
+    const pointer = llvm.LLVMBuildGlobalStringPtr(this.builder, c_string, "");
+    var values = [_]Value{ pointer, this.intLiteral(value.len) };
+    const global = llvm.LLVMAddGlobal(this.module, this.stringType(), "");
+    llvm.LLVMSetLinkage(global, llvm.LLVMPrivateLinkage);
+    llvm.LLVMSetUnnamedAddr(global, llvm_true);
+    llvm.LLVMSetGlobalConstant(global, llvm_true);
+    const string_struct = llvm.LLVMConstNamedStruct(this.stringType(), &values[0], values.len);
+    llvm.LLVMSetInitializer(global, string_struct);
+    return global;
+}
+
+fn currentBlock(this: *Compiler) Block {
+    return llvm.LLVMGetInsertBlock(this.builder);
+}
+
+fn currentFunction(this: *Compiler) Value {
+    return llvm.LLVMGetBasicBlockParent(this.currentBlock());
+}
+
+fn appendBlock(this: *Compiler, function: Value) Block {
+    const block = llvm.LLVMAppendBasicBlock(function, "");
+    this.appendTo(block);
+    return block;
+}
+
+fn newBlock(this: *Compiler) Block {
+    const function = this.currentFunction();
+    return this.appendBlock(function);
+}
+
+fn newFunction(this: *Compiler, name: [:0]const u8, num_parameters: usize) !Value {
+    const with_context = num_parameters + 1;
+    var parameters = try std.ArrayList(Type).initCapacity(this.allocator, with_context);
+    defer parameters.deinit();
+    try parameters.append(this.ptrType());
+    for (0..num_parameters) |_| {
+        try parameters.append(this.intType());
+    }
+    const typ = llvm.LLVMFunctionType(this.intType(), parameters.items.ptr, @intCast(parameters.items.len), llvm_false);
+    const function = llvm.LLVMAddFunction(this.module, name, typ);
+    _ = this.appendBlock(function);
+    return function;
+}
+
+fn appendTo(this: *Compiler, block: Block) void {
+    llvm.LLVMPositionBuilderAtEnd(this.builder, block);
+}
+
+fn allocate(this: *Compiler, num_words: usize) Value {
+    const word_size = 8;
+    var arguments = [_]Value{this.intLiteral(num_words * word_size)};
+    return llvm.LLVMBuildCall2(this.builder, this.malloc.typ, this.malloc.function, &arguments[0], arguments.len, "");
+}
+
+fn isFalsy(this: *Compiler, value: Value) Value {
+    const int = this.castToInt(value);
+    return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntUGE, int, this.intLiteral(false_encoding), "");
+}
+
+fn isTruthy(this: *Compiler, value: Value) Value {
+    const int = this.castToInt(value);
+    return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntULE, int, this.intLiteral(true_encoding), "");
+}
+
+fn isNumber(this: *Compiler, int: Value) Value {
+    return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntULT, int, this.intLiteral(object_address_start), "");
+}
+
+fn intLiteral(this: *Compiler, value: u64) Value {
+    return llvm.LLVMConstInt(this.intType(), value, llvm_false);
+}
+
+fn castTo(this: *Compiler, value: Value, typ: Type) Value {
+    const current_type = llvm.LLVMTypeOf(value);
+    if (current_type == typ) return value;
+    const source = if (current_type == this.ptrType())
+        llvm.LLVMBuildPtrToInt(this.builder, value, this.intType(), "")
+    else
+        value;
+    return llvm.LLVMBuildBitCast(this.builder, source, typ, "");
+}
+
+fn castToDouble(this: *Compiler, value: Value) Value {
+    return this.castTo(value, this.doubleType());
+}
+
+fn castToInt(this: *Compiler, value: Value) Value {
+    return this.castTo(value, this.intType());
+}
+
+fn castToPtr(this: *Compiler, value: Value) Value {
+    return llvm.LLVMBuildIntToPtr(this.builder, this.castTo(value, this.intType()), this.ptrType(), "");
+}
+
+fn doubleType(this: *Compiler) Type {
+    return llvm.LLVMDoubleTypeInContext(this.llvm_context);
+}
+
+fn intType(this: *Compiler) Type {
+    return llvm.LLVMInt64TypeInContext(this.llvm_context);
+}
+
+fn ptrType(this: *Compiler) Type {
+    return llvm.LLVMPointerTypeInContext(this.llvm_context, default_address_space);
+}
+
+fn stringType(this: *Compiler) Type {
+    var elements = [_]Type{ this.ptrType(), this.intType() };
+    return llvm.LLVMStructType(&elements[0], elements.len, llvm_false);
+}
+
+fn llvmCall(result: c_int) !void {
+    if (result != 0) {
+        return Error.llvm_error;
+    }
+}
+
+const true_encoding = 0xfffffffffffffffd;
+const false_encoding = 0xfffffffffffffffe;
+const nil_encoding = 0xffffffffffffffff;
+const object_address_start = 0xfff0000000000001;
+const string_address_start = 0xfff6000000000000;
+const closure_address_start = 0xfffb000000000000;
+
+const default_address_space = 0;
+const llvm_false = 0;
+const llvm_true = 1;

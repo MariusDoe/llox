@@ -11,6 +11,8 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     b.installArtifact(exe);
+    exe.linkSystemLibrary2("LLVM", .{ .needed = true });
+    exe.linkSystemLibrary2("c", .{ .needed = true });
 
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
