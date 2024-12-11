@@ -1,0 +1,43 @@
+double  0x0000000000000000..0x7fefffffffffffff
++inf    0x7ff0000000000000
+unused  0x7ff0000000000001..0x7ff7ffffffffffff
++NaN    0x7ff8000000000000
+unused  0x7ff8000000000001..0x7fffffffffffffff
+double  0x8000000000000000..0xffefffffffffffff
+-inf    0xfff0000000000000
+object  0xfff0000000000001..0xfff5ffffffffffff
+string  0xfff6000000000000..0x7ffaffffffffffff
+closure 0xfffb000000000000..0xfffffffffffffffc
+true    0xfffffffffffffffd
+false   0xfffffffffffffffe
+nil     0xffffffffffffffff
+
+object
+- pointer to class
+- fields hashmap: id -> value
+
+string
+- size
+- data array
+
+closure
+- code pointer
+- extra fields for methods
+  - pointer to this object
+  - pointer to class
+- extra fields for functions
+  - pointers to upvalues
+
+upvalue
+- value
+
+class: special closure
+- code pointer = constructor
+- extra fields
+  - vtable code pointer
+  - superclass
+  - class upvalues
+
+code metadata
+- name pointer (function/method/class name)
+- arity
