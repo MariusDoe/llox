@@ -11,9 +11,9 @@ false   0xfffffffffffffffe
 nil     0xffffffffffffffff
 
 heap tag:
-object  0xfff0000000000001
-string  0xfff0000000000002
-closure 0xfff0000000000003
+object  0
+string  1
+closure 2
 
 object
 - pointer to class

@@ -194,7 +194,7 @@ fn compileDeclareFunction(this: *Compiler, ref: MIR.FunctionRef, symbol_index: u
     try this.compileStatements(mir_function.body);
     this.appendTo(start_block);
     const closure = this.buildClosureLiteral(llvm_function, mir_function.*, closure_type);
-    const dyn = this.fromAddress(closure, closure_tag);
+    const dyn = this.fromAddress(closure, closure_heap_tag);
     this.defineSymbol(symbol_index, flags, dyn);
 }
 
@@ -415,7 +415,7 @@ fn compileCastToClosure(this: *Compiler, to_closure: MIR.CastToClosure) !Value {
     if (to_closure.checked) {
         this.assertIsClosure(int);
     }
-    const ptr = this.castToAddress(int, closure_tag);
+    const ptr = this.castToAddress(int, closure_heap_tag);
     if (to_closure.checked) {
         this.assertHasNumArguments(ptr, to_closure.num_arguments);
     }
@@ -522,7 +522,7 @@ fn compileFromBool(this: *Compiler, from_bool: MIR.Unary) !Value {
 
 fn fromAddress(this: *Compiler, rhs: Value, tag: usize) Value {
     const int = this.castToInt(rhs);
-    return llvm.LLVMBuildOr(this.builder, int, this.intLiteral(heap_tag | tag), "");
+    return llvm.LLVMBuildOr(this.builder, int, this.intLiteral(tag), "");
 }
 
 fn compileFromAddress(this: *Compiler, unary: MIR.Unary, tag: usize) !Value {
@@ -531,11 +531,11 @@ fn compileFromAddress(this: *Compiler, unary: MIR.Unary, tag: usize) !Value {
 }
 
 fn compileFromClosure(this: *Compiler, from_closure: MIR.Unary) !Value {
-    return try this.compileFromAddress(from_closure, closure_tag);
+    return try this.compileFromAddress(from_closure, closure_heap_tag);
 }
 
 fn compileFromObject(this: *Compiler, from_object: MIR.Unary) !Value {
-    return try this.compileFromAddress(from_object, object_tag);
+    return try this.compileFromAddress(from_object, object_heap_tag);
 }
 
 fn compileFromNumber(this: *Compiler, from_number: MIR.Unary) !Value {
@@ -544,7 +544,7 @@ fn compileFromNumber(this: *Compiler, from_number: MIR.Unary) !Value {
 }
 
 fn compileFromString(this: *Compiler, from_string: MIR.Unary) !Value {
-    return try this.compileFromAddress(from_string, string_tag);
+    return try this.compileFromAddress(from_string, string_heap_tag);
 }
 
 fn compileSymbol(this: *Compiler, symbol: MIR.SymbolRef) Value {
@@ -596,7 +596,7 @@ fn compileNeg(this: *Compiler, neg: MIR.Unary) !Value {
 }
 
 fn castToAddress(this: *Compiler, int: Value, tag: usize) Value {
-    return this.castToPtr(llvm.LLVMBuildAnd(this.builder, int, this.intLiteral(~(heap_tag | tag)), ""));
+    return this.castToPtr(llvm.LLVMBuildAnd(this.builder, int, this.intLiteral(~tag), ""));
 }
 
 fn compileCastToObject(this: *Compiler, to_object: MIR.Cast) !Value {
@@ -605,7 +605,7 @@ fn compileCastToObject(this: *Compiler, to_object: MIR.Cast) !Value {
     if (to_object.checked) {
         this.assertIsObject(int);
     }
-    return this.castToAddress(int, object_tag);
+    return this.castToAddress(int, object_heap_tag);
 }
 
 fn assertIsObject(this: *Compiler, int: Value) void {
@@ -760,9 +760,12 @@ const true_encoding = 0xfffffffffffffffd;
 const false_encoding = 0xfffffffffffffffe;
 const nil_encoding = 0xffffffffffffffff;
 const heap_tag = 0xfff0000000000000;
-const object_tag = 1;
-const string_tag = 2;
-const closure_tag = 3;
+const object_tag = 0;
+const string_tag = 1;
+const closure_tag = 2;
+const object_heap_tag = heap_tag | object_tag;
+const string_heap_tag = heap_tag | string_tag;
+const closure_heap_tag = heap_tag | closure_tag;
 const function_context_parameter_index = 0;
 const function_parameters_start_index = 1;
 const closure_code_pointer_index = 0;
