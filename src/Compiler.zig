@@ -19,6 +19,8 @@ malloc: ExternalFunction,
 exit: ExternalFunction,
 printf: ExternalFunction,
 
+empty_constructor: Value,
+
 const Value = llvm.LLVMValueRef;
 const Block = llvm.LLVMBasicBlockRef;
 const Type = llvm.LLVMTypeRef;
@@ -52,6 +54,7 @@ pub fn init(mir: MIR.Tree, object_file_path: [:0]const u8, allocator: std.mem.Al
         .malloc = .{},
         .exit = .{},
         .printf = .{},
+        .empty_constructor = null,
     };
     this.addLibC();
     return this;
@@ -157,7 +160,7 @@ fn compileDeclareSymbol(this: *Compiler, ref: MIR.SymbolRef) !void {
     switch (symbol.kind) {
         .variable => |_| this.compileDeclareVariable(ref.index, symbol.flags),
         .function => |function| try this.compileDeclareFunction(function, ref.index, symbol.flags),
-        .class => |class| this.compileDeclareClass(class, ref.index, symbol.flags),
+        .class => |class| try this.compileDeclareClass(class, ref.index, symbol.flags),
         .upvalue => unreachable,
         .context => unreachable,
         .method_class => unreachable,
@@ -186,21 +189,42 @@ fn defineSymbol(this: *Compiler, symbol_index: usize, flags: MIR.SymbolFlags, va
 fn compileDeclareFunction(this: *Compiler, ref: MIR.FunctionRef, symbol_index: usize, flags: MIR.SymbolFlags) !void {
     const start_block = this.currentBlock();
     const mir_function = this.mir.functions.at(ref);
-    const num_parameters = this.mir.symbols.listLen(mir_function.parameters);
-    const llvm_function = try this.newFunction("", num_parameters);
-    this.declareParameters(mir_function.*);
-    const closure_type = this.closureType(mir_function.*);
-    this.declareUpvalues(mir_function.*, closure_type);
-    try this.compileStatements(mir_function.body);
+    const upvalues_offset = function_upvalues_offset;
+    const closure_type = this.closureType(mir_function.upvalues, upvalues_offset);
+    const llvm_function = try this.compileFunction(mir_function.*, upvalues_offset, declareFunctionUpvalues);
     this.appendTo(start_block);
-    const closure = this.buildClosureLiteral(llvm_function, mir_function.*, closure_type);
+    const closure = this.buildClosureLiteral(llvm_function, closure_type, mir_function.upvalues, upvalues_offset);
     const dyn = this.fromAddress(closure, closure_heap_tag);
     this.defineSymbol(symbol_index, flags, dyn);
 }
 
-fn closureType(this: *Compiler, function: MIR.Function) Type {
-    const num_upvalues = this.mir.symbols.listLen(function.upvalues);
-    return llvm.LLVMArrayType(this.ptrType(), @intCast(1 + num_upvalues));
+fn declareFunctionUpvalues(this: *Compiler, upvalues: MIR.Tree.Symbols.ListStart, upvalues_offset: usize) void {
+    const closure = this.getCurrentFunctionParameter(function_context_parameter_index);
+    this.declareUpvalues(closure, upvalues, upvalues_offset);
+}
+
+fn closureType(this: *Compiler, upvalues: MIR.Tree.Symbols.ListStart, upvalues_offset: usize) Type {
+    const num_upvalues = this.mir.symbols.listLen(upvalues);
+    return llvm.LLVMArrayType(this.ptrType(), @intCast(upvalues_offset + num_upvalues));
+}
+
+fn compileFunction(
+    this: *Compiler,
+    mir_function: MIR.Function,
+    upvalues_offset: usize,
+    declareFunctionOrMethodUpvalues: fn (
+        this: *Compiler,
+        upvalues: MIR.Tree.Symbols.ListStart,
+        upvalues_offset: usize,
+    ) void,
+) !Value {
+    const num_ptr_parameters = function_parameters_start_index;
+    const num_int_parameters = this.mir.symbols.listLen(mir_function.parameters);
+    const llvm_function = try this.newFunction("", this.intType(), num_ptr_parameters, num_int_parameters);
+    this.declareParameters(mir_function);
+    declareFunctionOrMethodUpvalues(this, mir_function.upvalues, upvalues_offset);
+    try this.compileStatements(mir_function.body);
+    return llvm_function;
 }
 
 fn declareParameters(this: *Compiler, mir_function: MIR.Function) void {
@@ -212,31 +236,33 @@ fn declareParameters(this: *Compiler, mir_function: MIR.Function) void {
     }
 }
 
+fn getCurrentFunctionParameter(this: *Compiler, index: usize) Value {
+    return llvm.LLVMGetParam(this.currentFunction(), @intCast(index));
+}
+
 fn declareParameter(this: *Compiler, parameter: MIR.SymbolRef, parameter_index: usize) void {
-    const value = llvm.LLVMGetParam(this.currentFunction(), @intCast(parameter_index));
+    const value = this.getCurrentFunctionParameter(parameter_index);
     this.defineSymbol(parameter.index, this.mir.symbols.at(parameter).flags, value);
 }
 
-fn declareUpvalues(this: *Compiler, mir_function: MIR.Function, closure_type: Type) void {
-    var iter = this.mir.symbols.iterate(mir_function.upvalues);
+fn declareUpvalues(this: *Compiler, closure: Value, upvalues: MIR.Tree.Symbols.ListStart, upvalues_offset: usize) void {
+    var iter = this.mir.symbols.iterate(upvalues);
     var index: usize = 0;
     while (iter.nextRef().asNullable()) |upvalue| : (index += 1) {
-        this.declareUpvalue(upvalue, index, closure_type);
+        this.declareUpvalue(closure, upvalue, index + upvalues_offset);
     }
 }
 
-fn declareUpvalue(this: *Compiler, upvalue: MIR.SymbolRef, upvalue_index: usize, closure_type: Type) void {
-    const context = llvm.LLVMGetParam(this.currentFunction(), 0);
-    const storage = this.arrayElementReference(context, closure_type, upvalue_index + 1);
-    const value = llvm.LLVMBuildLoad2(this.builder, this.ptrType(), storage, "");
+fn declareUpvalue(this: *Compiler, closure: Value, upvalue: MIR.SymbolRef, upvalue_index: usize) void {
+    const value = this.loadPtrArrayElement(closure, upvalue_index);
     this.symbol_values.items[upvalue.index] = value;
 }
 
-fn buildClosureLiteral(this: *Compiler, llvm_function: Value, mir_function: MIR.Function, closure_type: Type) Value {
+fn buildClosureLiteral(this: *Compiler, llvm_function: Value, closure_type: Type, upvalues: MIR.Tree.Symbols.ListStart, upvalues_offset: usize) Value {
     const heap_function = this.allocate(llvm.LLVMGetArrayLength(closure_type));
     this.storePtrArrayElement(heap_function, closure_code_pointer_index, llvm_function);
-    var index: usize = function_upvalues_offset;
-    var iter = this.mir.symbols.iterate(mir_function.upvalues);
+    var index: usize = upvalues_offset;
+    var iter = this.mir.symbols.iterate(upvalues);
     while (iter.next()) |upvalue| : (index += 1) {
         const value = this.symbol_values.items[upvalue.kind.upvalue.original.index];
         this.storePtrArrayElement(heap_function, index, value);
@@ -244,10 +270,154 @@ fn buildClosureLiteral(this: *Compiler, llvm_function: Value, mir_function: MIR.
     return heap_function;
 }
 
-fn compileDeclareClass(this: *Compiler, class: MIR.ClassRef, symbol_index: usize, flags: MIR.SymbolFlags) void {
-    // TODO
-    _ = .{ this, class, symbol_index, flags };
-    unreachable;
+fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol_index: usize, flags: MIR.SymbolFlags) !void {
+    const start_block = this.currentBlock();
+    const mir_class = this.mir.classes.at(ref);
+    const superclass_ref = mir_class.superclass.asNullable();
+    const superclass = if (superclass_ref) |symbol| this.symbol_values.items[symbol.index] else null;
+    const upvalues_offset: usize = if (superclass) |_|
+        class_upvalues_offset_with_superclass
+    else
+        class_upvalues_offset_without_superclass;
+    const closure_type = this.closureType(mir_class.upvalues, upvalues_offset);
+    var own_constructor: ?Value = null;
+    const methods = try this.compileMethods(mir_class.*, upvalues_offset, &own_constructor);
+    defer methods.deinit();
+    const vtable = try this.compileVtable(superclass != null, methods);
+    this.appendTo(start_block);
+    const constructor = if (own_constructor) |constructor|
+        constructor
+    else if (superclass) |value|
+        this.loadPtrArrayElement(value, closure_code_pointer_index)
+    else
+        try this.emptyConstructor();
+    const class = this.buildClosureLiteral(constructor, closure_type, mir_class.upvalues, upvalues_offset);
+    const constructor_class = if (own_constructor) |_|
+        class
+    else if (superclass) |value|
+        this.loadPtrArrayElement(value, class_constructor_class_index)
+    else
+        llvm.LLVMConstNull(this.ptrType());
+    this.storePtrArrayElement(class, class_constructor_class_index, constructor_class);
+    this.storePtrArrayElement(class, class_vtable_index, vtable);
+    if (superclass) |value| {
+        this.storePtrArrayElement(class, class_superclass_index, value);
+    }
+    const dyn = this.fromAddress(class, closure_heap_tag);
+    this.defineSymbol(symbol_index, flags, dyn);
+}
+
+const CompiledMethod = struct {
+    name: MIR.Property,
+    function: Value,
+};
+
+fn compileMethods(this: *Compiler, mir_class: MIR.Class, upvalues_offset: usize, constructor: *?Value) !std.ArrayList(CompiledMethod) {
+    var methods = std.ArrayList(CompiledMethod).init(this.allocator);
+    var iter = this.mir.methods.iterate(mir_class.methods);
+    while (iter.next()) |method| {
+        try methods.append(try this.compileMethod(method.*, upvalues_offset, constructor));
+    }
+    return methods;
+}
+
+fn compileMethod(this: *Compiler, method: MIR.Method, upvalues_offset: usize, constructor: *?Value) !CompiledMethod {
+    const mir_function = this.mir.functions.at(method.function);
+    const llvm_function = try this.compileFunction(mir_function.*, upvalues_offset, declareMethodUpvalues);
+    if (std.meta.eql(method.name, MIR.Tree.init_property)) {
+        constructor.* = try this.compileConstructor(method, llvm_function);
+    }
+    return .{
+        .name = method.name,
+        .function = llvm_function,
+    };
+}
+
+fn declareMethodUpvalues(this: *Compiler, upvalues: MIR.Tree.Symbols.ListStart, upvalues_offset: usize) void {
+    const context = this.getCurrentFunctionParameter(function_context_parameter_index);
+    const class = this.loadPtrArrayElement(context, method_class_index);
+    this.declareUpvalues(class, upvalues, upvalues_offset);
+}
+
+fn compileConstructor(this: *Compiler, method: MIR.Method, init_function: Value) !Value {
+    const parameters = this.mir.functions.at(method.function).parameters;
+    const num_parameters = this.mir.symbols.listLen(parameters);
+    const function = try this.newFunction("", this.intType(), 1, num_parameters);
+    const subclass = this.getCurrentFunctionParameter(0);
+    const class = this.loadPtrArrayElement(subclass, class_constructor_class_index);
+    const object = this.allocateObject();
+    this.storePtrArrayElement(object, object_class_index, subclass);
+    const init_closure = this.buildMethodClosureLiteral(init_function, object, class);
+    var parameter_types = try std.ArrayList(Type).initCapacity(this.allocator, 1 + num_parameters);
+    try parameter_types.append(this.ptrType());
+    for (0..num_parameters) |_| {
+        try parameter_types.append(this.intType());
+    }
+    const init_type = llvm.LLVMFunctionType(this.intType(), parameter_types.items.ptr, @intCast(parameter_types.items.len), llvm_false);
+    var arguments = try std.ArrayList(Value).initCapacity(this.allocator, 1 + num_parameters);
+    try arguments.append(init_closure);
+    for (0..num_parameters) |index| {
+        try arguments.append(this.getCurrentFunctionParameter(1 + index));
+    }
+    _ = llvm.LLVMBuildCall2(this.builder, init_type, init_function, arguments.items.ptr, @intCast(arguments.items.len), "");
+    const dyn = this.fromAddress(object, object_heap_tag);
+    _ = llvm.LLVMBuildRet(this.builder, dyn);
+    return function;
+}
+
+fn emptyConstructor(this: *Compiler) !Value {
+    if (this.empty_constructor != null) return this.empty_constructor;
+    this.empty_constructor = try this.newFunction("", this.intType(), 1, 0);
+    const subclass = this.getCurrentFunctionParameter(0);
+    const object = this.allocateObject();
+    this.storePtrArrayElement(object, object_class_index, subclass);
+    const dyn = this.fromAddress(object, object_heap_tag);
+    _ = llvm.LLVMBuildRet(this.builder, dyn);
+    return this.empty_constructor;
+}
+
+fn allocateObject(this: *Compiler) Value {
+    return this.allocate(1);
+}
+
+fn compileVtable(this: *Compiler, has_superclass: bool, methods: std.ArrayList(CompiledMethod)) !Value {
+    const num_ptr_parameters = 2; // class pointer, this pointer
+    const num_int_parameters = 1; // property id
+    const llvm_function = try this.newFunction("", this.ptrType(), num_ptr_parameters, num_int_parameters);
+    const class_parameter = llvm.LLVMGetParam(llvm_function, 0);
+    const this_parameter = llvm.LLVMGetParam(llvm_function, 1);
+    const property_parameter = llvm.LLVMGetParam(llvm_function, 2);
+    const start_block = this.currentBlock();
+    const else_block = this.newBlock();
+    if (has_superclass) {
+        const superclass = this.loadPtrArrayElement(class_parameter, class_superclass_index);
+        const closure = this.callVtable(superclass, this_parameter, property_parameter);
+        _ = llvm.LLVMBuildRet(this.builder, closure);
+    } else {
+        _ = llvm.LLVMBuildRet(this.builder, llvm.LLVMConstNull(this.ptrType()));
+    }
+    this.appendTo(start_block);
+    const function_pointer = llvm.LLVMBuildAlloca(this.builder, this.ptrType(), "");
+    const switch_instruction = llvm.LLVMBuildSwitch(this.builder, property_parameter, else_block, @intCast(methods.items.len));
+    const success_block = this.newBlock();
+    const function = llvm.LLVMBuildLoad2(this.builder, this.ptrType(), function_pointer, "");
+    const closure = this.buildMethodClosureLiteral(function, this_parameter, class_parameter);
+    _ = llvm.LLVMBuildRet(this.builder, closure);
+    for (methods.items) |method| {
+        const block = this.newBlock();
+        _ = llvm.LLVMBuildStore(this.builder, method.function, function_pointer);
+        _ = llvm.LLVMBuildBr(this.builder, success_block);
+        llvm.LLVMAddCase(switch_instruction, this.intLiteral(method.name.id), block);
+    }
+    return llvm_function;
+}
+
+fn buildMethodClosureLiteral(this: *Compiler, function: Value, this_pointer: Value, class_pointer: Value) Value {
+    const closure = this.allocate(3);
+    this.storePtrArrayElement(closure, closure_code_pointer_index, function);
+    this.storePtrArrayElement(closure, method_this_index, this_pointer);
+    this.storePtrArrayElement(closure, method_class_index, class_pointer);
+    return closure;
 }
 
 fn compileIf(this: *Compiler, if_statement: MIR.If) !void {
@@ -403,10 +573,21 @@ fn compileIsTruthy(this: *Compiler, is_truthy: MIR.Unary) !Value {
 }
 
 fn compileSuper(this: *Compiler, super: MIR.Super) !Value {
-    // TODO
-    _ = this;
-    _ = super;
-    unreachable;
+    const context = this.symbol_values.items[super.method_context.index];
+    const this_object = this.loadPtrArrayElement(context, method_this_index);
+    const class = this.loadPtrArrayElement(context, method_class_index);
+    const superclass = this.loadPtrArrayElement(class, class_superclass_index);
+    const closure = this.callVtable(superclass, this_object, this.intLiteral(super.rhs.id));
+    // TODO: check not null
+    return closure;
+}
+
+fn callVtable(this: *Compiler, class: Value, this_object: Value, property: Value) Value {
+    const vtable = this.loadPtrArrayElement(class, class_vtable_index);
+    var parameters = [_]Type{ this.ptrType(), this.ptrType(), this.intType() };
+    const typ = llvm.LLVMFunctionType(this.ptrType(), &parameters[0], parameters.len, llvm_false);
+    var arguments = [_]Value{ class, this_object, property };
+    return llvm.LLVMBuildCall2(this.builder, typ, vtable, &arguments[0], arguments.len, "");
 }
 
 fn compileCastToClosure(this: *Compiler, to_closure: MIR.CastToClosure) !Value {
@@ -653,15 +834,16 @@ fn newBlock(this: *Compiler) Block {
     return this.appendBlock(function);
 }
 
-fn newFunction(this: *Compiler, name: [:0]const u8, num_parameters: usize) !Value {
-    const with_context = num_parameters + 1;
-    var parameters = try std.ArrayList(Type).initCapacity(this.allocator, with_context);
+fn newFunction(this: *Compiler, name: [:0]const u8, return_type: Type, num_pointer_parameters: usize, num_int_parameters: usize) !Value {
+    var parameters = try std.ArrayList(Type).initCapacity(this.allocator, num_pointer_parameters + num_int_parameters);
     defer parameters.deinit();
-    try parameters.append(this.ptrType());
-    for (0..num_parameters) |_| {
+    for (0..num_pointer_parameters) |_| {
+        try parameters.append(this.ptrType());
+    }
+    for (0..num_int_parameters) |_| {
         try parameters.append(this.intType());
     }
-    const typ = llvm.LLVMFunctionType(this.intType(), parameters.items.ptr, @intCast(parameters.items.len), llvm_false);
+    const typ = llvm.LLVMFunctionType(return_type, parameters.items.ptr, @intCast(parameters.items.len), llvm_false);
     const function = llvm.LLVMAddFunction(this.module, name, typ);
     _ = this.appendBlock(function);
     return function;
@@ -771,6 +953,13 @@ const function_parameters_start_index = 1;
 const closure_code_pointer_index = 0;
 const function_upvalues_offset = 1;
 const method_this_index = 1;
+const method_class_index = 2;
+const class_constructor_class_index = 1;
+const class_vtable_index = 2;
+const class_superclass_index = 3;
+const class_upvalues_offset_without_superclass = class_vtable_index + 1;
+const class_upvalues_offset_with_superclass = class_superclass_index + 1;
+const object_class_index = 0;
 
 const default_address_space = 0;
 const llvm_false = 0;

@@ -38,20 +38,22 @@ const Scope = struct {
 };
 
 pub fn transform(ast: AST.Tree, allocator: std.mem.Allocator) !MIR.Tree {
-    var transformer = Transformer.init(ast, allocator);
+    var transformer = try Transformer.init(ast, allocator);
     defer transformer.deinit();
     try transformer.transformProgram();
     return transformer.mir;
 }
 
-fn init(ast: AST.Tree, allocator: std.mem.Allocator) Transformer {
+fn init(ast: AST.Tree, allocator: std.mem.Allocator) !Transformer {
+    var properties = Properties.init(allocator);
+    try properties.put("init", MIR.Tree.init_property);
     return .{
         .ast = ast,
         .mir = MIR.Tree.init(ast.source, allocator),
         .allocator = allocator,
         .scopes = std.ArrayList(Scope).init(allocator),
         .statements_lists = std.ArrayList(MIR.Tree.Statements.ListBuilder).init(allocator),
-        .properties = Properties.init(allocator),
+        .properties = properties,
     };
 }
 

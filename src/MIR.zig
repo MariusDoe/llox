@@ -27,6 +27,8 @@ pub const Tree = struct {
     functions: Functions,
     program: Statements.ListStart,
 
+    pub const init_property = Property{ .id = 0 };
+
     pub fn init(source: *const Source, allocator: std.mem.Allocator) Tree {
         return .{
             .source = source,
