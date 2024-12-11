@@ -274,7 +274,10 @@ fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol: MIR.SymbolRef
     const start_block = this.currentBlock();
     const mir_class = this.mir.classes.at(ref);
     const superclass_ref = mir_class.superclass.asNullable();
-    const superclass = if (superclass_ref) |superclass_symbol| this.symbolValue(superclass_symbol).* else null;
+    const superclass = if (superclass_ref) |superclass_symbol|
+        this.castToClass(this.loadSymbol(superclass_symbol, this.intType()))
+    else
+        null;
     const upvalues_offset: usize = if (superclass) |_|
         class_upvalues_offset_with_superclass
     else
@@ -305,6 +308,11 @@ fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol: MIR.SymbolRef
     }
     const dyn = this.fromAddress(class, closure_heap_tag);
     this.defineSymbol(symbol, flags, dyn);
+}
+
+fn castToClass(this: *Compiler, value: Value) Value {
+    // TODO: assert is class
+    return this.castToAddress(value, closure_heap_tag);
 }
 
 const CompiledMethod = struct {
@@ -345,8 +353,7 @@ fn compileConstructor(this: *Compiler, method: MIR.Method, init_function: Value)
     const function = try this.newFunction("", this.intType(), 1, num_parameters);
     const subclass = this.getCurrentFunctionParameter(0);
     const class = this.loadPtrArrayElement(subclass, class_constructor_class_index);
-    const object = this.allocateObject();
-    this.storePtrArrayElement(object, object_class_index, subclass);
+    const object = this.allocateObject(subclass);
     const init_closure = this.buildMethodClosureLiteral(init_function, object, class);
     var parameter_types = try std.ArrayList(Type).initCapacity(this.allocator, 1 + num_parameters);
     try parameter_types.append(this.ptrType());
@@ -369,8 +376,7 @@ fn emptyConstructor(this: *Compiler) !Value {
     if (this.empty_constructor != null) return this.empty_constructor;
     this.empty_constructor = try this.newFunction("", this.intType(), 1, 0);
     const subclass = this.getCurrentFunctionParameter(0);
-    const object = this.allocateObject();
-    this.storePtrArrayElement(object, object_class_index, subclass);
+    const object = this.allocateObject(subclass);
     const dyn = this.fromAddress(object, object_heap_tag);
     _ = llvm.LLVMBuildRet(this.builder, dyn);
     return this.empty_constructor;
@@ -573,7 +579,7 @@ fn compileIsTruthy(this: *Compiler, is_truthy: MIR.Unary) !Value {
 }
 
 fn compileSuper(this: *Compiler, super: MIR.Super) !Value {
-    const context = this.symbolValue(super.method_context).*;
+    const context = this.loadSymbol(super.method_context, this.ptrType());
     const this_object = this.loadPtrArrayElement(context, method_this_index);
     const class = this.loadPtrArrayElement(context, method_class_index);
     const superclass = this.loadPtrArrayElement(class, class_superclass_index);
@@ -729,8 +735,7 @@ fn compileFromString(this: *Compiler, from_string: MIR.Unary) !Value {
 }
 
 fn compileSymbol(this: *Compiler, symbol: MIR.SymbolRef) Value {
-    const storage = this.symbolValue(symbol).*;
-    return llvm.LLVMBuildLoad2(this.builder, this.intType(), storage, "");
+    return this.loadSymbol(symbol, this.intType());
 }
 
 fn compileSub(this: *Compiler, sub: MIR.Binary) !Value {
@@ -796,7 +801,7 @@ fn assertIsObject(this: *Compiler, int: Value) void {
 }
 
 fn compileThis(this: *Compiler, context_member: MIR.ContextMember) Value {
-    const context = this.symbolValue(context_member.context).*;
+    const context = this.loadSymbol(context_member.context, this.ptrType());
     return this.loadPtrArrayElement(context, method_this_index);
 }
 
@@ -861,6 +866,11 @@ fn allocate(this: *Compiler, num_words: usize) Value {
 
 fn symbolValue(this: *Compiler, ref: MIR.SymbolRef) *Value {
     return &this.symbol_values.items[ref.index];
+}
+
+fn loadSymbol(this: *Compiler, symbol: MIR.SymbolRef, typ: Type) Value {
+    const storage = this.symbolValue(symbol).*;
+    return llvm.LLVMBuildLoad2(this.builder, typ, storage, "");
 }
 
 fn isFalsy(this: *Compiler, value: Value) Value {

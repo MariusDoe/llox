@@ -37,6 +37,7 @@ upvalue
 class: special closure
 - code pointer = constructor
 - extra fields
+  - constructor class
   - vtable code pointer
   - superclass
   - class upvalues
