@@ -5,12 +5,15 @@ unused  0x7ff0000000000001..0x7ff7ffffffffffff
 unused  0x7ff8000000000001..0x7fffffffffffffff
 double  0x8000000000000000..0xffefffffffffffff
 -inf    0xfff0000000000000
-object  0xfff0000000000001..0xfff5ffffffffffff
-string  0xfff6000000000000..0x7ffaffffffffffff
-closure 0xfffb000000000000..0xfffffffffffffffc
+heap    0xfff0000000000001..0xfffffffffffffffc
 true    0xfffffffffffffffd
 false   0xfffffffffffffffe
 nil     0xffffffffffffffff
+
+heap tag:
+object  0xfff0000000000001
+string  0xfff0000000000002
+closure 0xfff0000000000003
 
 object
 - pointer to class

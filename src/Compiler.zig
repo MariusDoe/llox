@@ -194,7 +194,7 @@ fn compileDeclareFunction(this: *Compiler, ref: MIR.FunctionRef, symbol_index: u
     try this.compileStatements(mir_function.body);
     this.appendTo(start_block);
     const closure = this.buildClosureLiteral(llvm_function, mir_function.*, closure_type);
-    const dyn = this.fromAddress(closure, closure_address_start);
+    const dyn = this.fromAddress(closure, closure_tag);
     this.defineSymbol(symbol_index, flags, dyn);
 }
 
@@ -337,7 +337,7 @@ fn compileExpression(this: *Compiler, expression: MIR.Expression) anyerror!Value
         .num_neg_num => |unary| try this.compileNeg(unary),
         .obj_from_dyn => |cast| try this.compileCastToObject(cast),
         .obj_this => |context_member| this.compileThis(context_member),
-        .str_literal => |string| this.compileString(string),
+        .str_literal => |string| try this.compileString(string),
     };
 }
 
@@ -422,7 +422,7 @@ fn compileCastToClosure(this: *Compiler, to_closure: MIR.CastToClosure) !Value {
     if (to_closure.checked) {
         this.assertIsClosure(int);
     }
-    const ptr = this.castToAddress(int, closure_address_start);
+    const ptr = this.castToAddress(int, closure_tag);
     if (to_closure.checked) {
         this.assertHasNumArguments(ptr, to_closure.num_arguments);
     }
@@ -527,22 +527,22 @@ fn compileFromBool(this: *Compiler, from_bool: MIR.Unary) !Value {
     return llvm.LLVMBuildSub(this.builder, this.intLiteral(false_encoding), int, "");
 }
 
-fn fromAddress(this: *Compiler, rhs: Value, address_start: usize) Value {
+fn fromAddress(this: *Compiler, rhs: Value, tag: usize) Value {
     const int = this.castToInt(rhs);
-    return llvm.LLVMBuildAdd(this.builder, int, this.intLiteral(address_start), "");
+    return llvm.LLVMBuildOr(this.builder, int, this.intLiteral(heap_tag | tag), "");
 }
 
-fn compileFromAddress(this: *Compiler, unary: MIR.Unary, address_start: usize) !Value {
+fn compileFromAddress(this: *Compiler, unary: MIR.Unary, tag: usize) !Value {
     const rhs = try this.compileExpressionRef(unary.rhs);
-    return this.fromAddress(rhs, address_start);
+    return this.fromAddress(rhs, tag);
 }
 
 fn compileFromClosure(this: *Compiler, from_closure: MIR.Unary) !Value {
-    return try this.compileFromAddress(from_closure, closure_address_start);
+    return try this.compileFromAddress(from_closure, closure_tag);
 }
 
 fn compileFromObject(this: *Compiler, from_object: MIR.Unary) !Value {
-    return try this.compileFromAddress(from_object, object_address_start);
+    return try this.compileFromAddress(from_object, object_tag);
 }
 
 fn compileFromNumber(this: *Compiler, from_number: MIR.Unary) !Value {
@@ -551,7 +551,7 @@ fn compileFromNumber(this: *Compiler, from_number: MIR.Unary) !Value {
 }
 
 fn compileFromString(this: *Compiler, from_string: MIR.Unary) !Value {
-    return try this.compileFromAddress(from_string, string_address_start);
+    return try this.compileFromAddress(from_string, string_tag);
 }
 
 fn compileSymbol(this: *Compiler, symbol: MIR.SymbolRef) Value {
@@ -602,8 +602,8 @@ fn compileNeg(this: *Compiler, neg: MIR.Unary) !Value {
     return llvm.LLVMBuildFNeg(this.builder, rhs, "");
 }
 
-fn castToAddress(this: *Compiler, int: Value, address_start: usize) Value {
-    return this.castToPtr(llvm.LLVMBuildSub(this.builder, int, this.intLiteral(address_start), ""));
+fn castToAddress(this: *Compiler, int: Value, tag: usize) Value {
+    return this.castToPtr(llvm.LLVMBuildAnd(this.builder, int, this.intLiteral(~(heap_tag | tag)), ""));
 }
 
 fn compileCastToObject(this: *Compiler, to_object: MIR.Cast) !Value {
@@ -612,7 +612,7 @@ fn compileCastToObject(this: *Compiler, to_object: MIR.Cast) !Value {
     if (to_object.checked) {
         this.assertIsObject(int);
     }
-    return this.castToAddress(int, object_address_start);
+    return this.castToAddress(int, object_tag);
 }
 
 fn assertIsObject(this: *Compiler, int: Value) void {
@@ -696,7 +696,7 @@ fn isTruthy(this: *Compiler, value: Value) Value {
 }
 
 fn isNumber(this: *Compiler, int: Value) Value {
-    return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntULT, int, this.intLiteral(object_address_start), "");
+    return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntULT, int, this.intLiteral(heap_tag), "");
 }
 
 fn intLiteral(this: *Compiler, value: u64) Value {
@@ -751,9 +751,10 @@ fn llvmCall(result: c_int) !void {
 const true_encoding = 0xfffffffffffffffd;
 const false_encoding = 0xfffffffffffffffe;
 const nil_encoding = 0xffffffffffffffff;
-const object_address_start = 0xfff0000000000001;
-const string_address_start = 0xfff6000000000000;
-const closure_address_start = 0xfffb000000000000;
+const heap_tag = 0xfff0000000000000;
+const object_tag = 1;
+const string_tag = 2;
+const closure_tag = 3;
 
 const default_address_space = 0;
 const llvm_false = 0;
