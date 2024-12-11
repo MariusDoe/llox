@@ -204,8 +204,8 @@ fn closureType(this: *Compiler, function: MIR.Function) Type {
 }
 
 fn declareParameters(this: *Compiler, mir_function: MIR.Function) void {
-    this.declareParameter(mir_function.context, 0);
-    var index: usize = 1; // skip context
+    this.declareParameter(mir_function.context, function_context_parameter_index);
+    var index: usize = function_parameters_start_index;
     var iter = this.mir.symbols.iterate(mir_function.parameters);
     while (iter.nextRef().asNullable()) |parameter| : (index += 1) {
         this.declareParameter(parameter, index);
@@ -232,21 +232,14 @@ fn declareUpvalue(this: *Compiler, upvalue: MIR.SymbolRef, upvalue_index: usize,
     this.symbol_values.items[upvalue.index] = value;
 }
 
-fn arrayElementReference(this: *Compiler, array: Value, typ: Type, index: usize) Value {
-    var indices = [_]Value{ this.intLiteral(0), this.intLiteral(index) };
-    return llvm.LLVMBuildGEP2(this.builder, typ, array, &indices[0], indices.len, "");
-}
-
 fn buildClosureLiteral(this: *Compiler, llvm_function: Value, mir_function: MIR.Function, closure_type: Type) Value {
     const heap_function = this.allocate(llvm.LLVMGetArrayLength(closure_type));
-    const code_pointer = this.arrayElementReference(heap_function, closure_type, 0);
-    _ = llvm.LLVMBuildStore(this.builder, llvm_function, code_pointer);
-    var index: usize = 1;
+    this.storePtrArrayElement(heap_function, closure_code_pointer_index, llvm_function);
+    var index: usize = function_upvalues_offset;
     var iter = this.mir.symbols.iterate(mir_function.upvalues);
     while (iter.next()) |upvalue| : (index += 1) {
         const value = this.symbol_values.items[upvalue.kind.upvalue.original.index];
-        const upvalue_pointer = this.arrayElementReference(heap_function, closure_type, index);
-        _ = llvm.LLVMBuildStore(this.builder, value, upvalue_pointer);
+        this.storePtrArrayElement(heap_function, index, value);
     }
     return heap_function;
 }
@@ -467,7 +460,7 @@ fn compileShortCircuiting(
     const phi = llvm.LLVMBuildPhi(this.builder, this.intType(), "");
     var incoming_values = [_]Value{ lhs, rhs };
     var incoming_blocks = [_]Block{ lhs_block, rhs_block };
-    llvm.LLVMAddIncoming(phi, &incoming_values[0], &incoming_blocks[0], 2);
+    llvm.LLVMAddIncoming(phi, &incoming_values[0], &incoming_blocks[0], incoming_blocks.len);
     return phi;
 }
 
@@ -623,8 +616,7 @@ fn assertIsObject(this: *Compiler, int: Value) void {
 
 fn compileThis(this: *Compiler, context_member: MIR.ContextMember) Value {
     const context = this.symbol_values.items[context_member.context.index];
-    const this_pointer = this.arrayElementReference(context, llvm.LLVMArrayType(this.ptrType(), 2), 1);
-    return llvm.LLVMBuildLoad2(this.builder, this.ptrType(), this_pointer, "");
+    return this.loadPtrArrayElement(context, method_this_index);
 }
 
 fn compileString(this: *Compiler, string: MIR.String) !Value {
@@ -703,6 +695,22 @@ fn intLiteral(this: *Compiler, value: u64) Value {
     return llvm.LLVMConstInt(this.intType(), value, llvm_false);
 }
 
+fn ptrArrayElementReference(this: *Compiler, array: Value, index: usize) Value {
+    const typ = llvm.LLVMArrayType(this.ptrType(), @intCast(index + 1));
+    var indices = [_]Value{ this.intLiteral(0), this.intLiteral(index) };
+    return llvm.LLVMBuildGEP2(this.builder, typ, array, &indices[0], indices.len, "");
+}
+
+fn loadPtrArrayElement(this: *Compiler, array: Value, index: usize) Value {
+    const pointer = this.ptrArrayElementReference(array, index);
+    return llvm.LLVMBuildLoad2(this.builder, this.ptrType(), pointer, "");
+}
+
+fn storePtrArrayElement(this: *Compiler, array: Value, index: usize, value: Value) void {
+    const pointer = this.ptrArrayElementReference(array, index);
+    _ = llvm.LLVMBuildStore(this.builder, value, pointer);
+}
+
 fn castTo(this: *Compiler, value: Value, typ: Type) Value {
     const current_type = llvm.LLVMTypeOf(value);
     if (current_type == typ) return value;
@@ -755,6 +763,11 @@ const heap_tag = 0xfff0000000000000;
 const object_tag = 1;
 const string_tag = 2;
 const closure_tag = 3;
+const function_context_parameter_index = 0;
+const function_parameters_start_index = 1;
+const closure_code_pointer_index = 0;
+const function_upvalues_offset = 1;
+const method_this_index = 1;
 
 const default_address_space = 0;
 const llvm_false = 0;
