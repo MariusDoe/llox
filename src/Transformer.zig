@@ -111,7 +111,7 @@ fn transformStatementIntoCurrentList(this: *Transformer, statement: AST.Statemen
         .stmt_if => |if_statement| try this.transformIf(if_statement),
         .stmt_for => |for_statement| try this.transformFor(for_statement),
         .stmt_while => |while_statement| try this.transformWhile(while_statement),
-        .stmt_return => |return_statement| try this.transformReturn(return_statement),
+        .stmt_return => |return_statement| try this.transformReturn(return_statement, statement.span),
         .stmt_print => |unary| try this.transformPrint(unary),
         .stmt_block => |block| try this.transformBlock(block),
         .stmt_expression => |expression| try this.transformExpressionStatement(expression),
@@ -294,15 +294,37 @@ fn transformCondition(this: *Transformer, expression: AST.ExpressionRef) !MIR.Ex
     return try this.addExpression(.{ .bool_is_truthy_dyn = .{ .rhs = condition } });
 }
 
-fn transformReturn(this: *Transformer, return_statement: AST.Return) !void {
+fn transformReturn(this: *Transformer, return_statement: AST.Return, span: Span) !void {
+    var is_method = false;
+    const function_ref = this.currentFunction(&is_method) orelse try this.fail(span, "cannot return outside of a function", .{});
+    const function = this.mir.functions.at(function_ref);
+    const is_init = is_method and std.mem.eql(u8, this.mir.source.getSpan(function.name), "init");
     const rhs = if (return_statement.rhs.asNullable()) |rhs|
-        try this.transformAndAddDynExpressionRef(rhs)
+        if (is_init)
+            try this.fail(span, "init should not return a value", .{})
+        else
+            try this.transformAndAddDynExpressionRef(rhs)
     else
-        // TODO: init should return this
-        try this.addExpression(.{ .dyn_nil_literal = {} });
+        try this.addExpression(if (is_init)
+            try this.transformThis(span)
+        else
+            transformNil());
     try this.addStatement(.{
         .stmt_return = .{ .rhs = rhs },
     });
+}
+
+fn currentFunction(this: *Transformer, is_method: *bool) ?MIR.FunctionRef {
+    var index = this.scopes.items.len;
+    while (index > 0) {
+        index -= 1;
+        const scope = this.scopes.items[index];
+        if (scope.function.asNullable()) |function| {
+            is_method.* = !scope.class.isNull();
+            return function;
+        }
+    }
+    return null;
 }
 
 fn transformPrint(this: *Transformer, unary: AST.Unary) !void {
