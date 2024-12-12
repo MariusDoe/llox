@@ -467,6 +467,7 @@ fn compileIf(this: *Compiler, if_statement: MIR.If) !void {
 }
 
 fn compileWhile(this: *Compiler, while_statement: MIR.While) !void {
+    const start_block = this.currentBlock();
     const end_block = this.newBlock();
     const body_block = this.newBlock();
     const check_block = this.newBlock();
@@ -474,6 +475,8 @@ fn compileWhile(this: *Compiler, while_statement: MIR.While) !void {
     _ = llvm.LLVMBuildCondBr(this.builder, condition, body_block, end_block);
     this.appendTo(body_block);
     try this.compileStatements(while_statement.body);
+    _ = llvm.LLVMBuildBr(this.builder, check_block);
+    this.appendTo(start_block);
     _ = llvm.LLVMBuildBr(this.builder, check_block);
     this.appendTo(end_block);
 }
