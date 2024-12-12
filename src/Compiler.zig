@@ -288,7 +288,7 @@ fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol: MIR.SymbolRef
     const mir_class = this.mir.classes.at(ref);
     const superclass_ref = mir_class.superclass.asNullable();
     const superclass = if (superclass_ref) |superclass_symbol|
-        this.castToClass(this.loadSymbol(superclass_symbol, this.intType()))
+        this.checkedCastToClass(this.loadSymbol(superclass_symbol, this.intType()))
     else
         null;
     const upvalues_offset: usize = if (superclass) |_|
@@ -319,13 +319,21 @@ fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol: MIR.SymbolRef
     if (superclass) |value| {
         this.storePtrArrayElement(class, class_superclass_index, value);
     }
-    const dyn = this.fromAddress(class, closure_heap_tag);
+    const dyn = this.fromAddress(class, class_heap_tag);
     this.defineSymbol(symbol, flags, dyn);
 }
 
-fn castToClass(this: *Compiler, value: Value) Value {
-    // TODO: assert is class
-    return this.castToAddress(value);
+fn isClass(this: *Compiler, int: Value) Value {
+    return this.hasTag(int, class_heap_tag);
+}
+
+fn assertIsClass(this: *Compiler, int: Value) void {
+    this.assert(this.isClass(int), "needs to be a class\n");
+}
+
+fn checkedCastToClass(this: *Compiler, int: Value) Value {
+    this.assertIsClass(int);
+    return this.castToAddress(int);
 }
 
 const CompiledMethod = struct {
@@ -625,7 +633,7 @@ fn compileCastToClosure(this: *Compiler, to_closure: MIR.CastToClosure) !Value {
 }
 
 fn isClosure(this: *Compiler, int: Value) Value {
-    return this.hasTag(int, closure_heap_tag);
+    return this.hasTagCustomMask(int, closure_heap_tag, heap_tag_mask & ~@as(usize, 1));
 }
 
 fn assertIsClosure(this: *Compiler, int: Value) void {
@@ -844,9 +852,13 @@ fn assert(this: *Compiler, check: Value, reason: [:0]const u8) void {
     _ = this.callExternal(this.externals.assert, &arguments);
 }
 
-fn hasTag(this: *Compiler, int: Value, expected_tag: usize) Value {
-    const actual_tag = llvm.LLVMBuildAnd(this.builder, int, this.intLiteral(expected_tag), "");
+fn hasTagCustomMask(this: *Compiler, int: Value, expected_tag: usize, tag_mask: usize) Value {
+    const actual_tag = llvm.LLVMBuildAnd(this.builder, int, this.intLiteral(tag_mask), "");
     return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntEQ, actual_tag, this.intLiteral(expected_tag), "");
+}
+
+fn hasTag(this: *Compiler, int: Value, expected_tag: usize) Value {
+    return this.hasTagCustomMask(int, expected_tag, heap_tag_mask);
 }
 
 fn currentBlock(this: *Compiler) Block {
@@ -992,10 +1004,12 @@ pub const heap_tag = 0xfff0000000000000;
 pub const object_tag = 0;
 pub const string_tag = 1;
 pub const closure_tag = 2;
+pub const class_tag = 3;
 pub const object_heap_tag = heap_tag | object_tag;
 pub const string_heap_tag = heap_tag | string_tag;
 pub const closure_heap_tag = heap_tag | closure_tag;
-pub const heap_tag_mask = object_heap_tag | string_heap_tag | closure_heap_tag;
+pub const class_heap_tag = heap_tag | class_tag;
+pub const heap_tag_mask = object_heap_tag | string_heap_tag | closure_heap_tag | class_heap_tag;
 pub const address_mask = ~@as(usize, heap_tag_mask);
 const function_context_parameter_index = 0;
 const function_parameters_start_index = 1;
