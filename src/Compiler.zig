@@ -704,7 +704,7 @@ fn addStrings(this: *Compiler, lhs: Value, rhs: Value) Value {
     const rhs_string = this.castToAddress(rhs);
     var arguments = [_]Value{ lhs_string, rhs_string };
     const sum = this.callExternal(this.externals.add_strings, &arguments);
-    return this.castToInt(sum);
+    return this.fromAddress(sum, layout.string_heap_tag);
 }
 
 fn compileShortCircuiting(
@@ -898,7 +898,8 @@ fn compileString(this: *Compiler, string: MIR.String) !Value {
     llvm.LLVMSetUnnamedAddr(global, llvm_true);
     llvm.LLVMSetGlobalConstant(global, llvm_true);
     llvm.LLVMSetInitializer(global, array);
-    return global;
+    llvm.LLVMSetAlignment(global, 8);
+    return this.fromAddress(global, layout.string_heap_tag);
 }
 
 fn assert(this: *Compiler, check: Value, reason: [:0]const u8) void {
