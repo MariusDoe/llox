@@ -321,7 +321,7 @@ fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol: MIR.SymbolRef
 
 fn castToClass(this: *Compiler, value: Value) Value {
     // TODO: assert is class
-    return this.castToAddress(value, closure_heap_tag);
+    return this.castToAddress(value);
 }
 
 const CompiledMethod = struct {
@@ -612,7 +612,7 @@ fn compileCastToClosure(this: *Compiler, to_closure: MIR.CastToClosure) !Value {
     if (to_closure.checked) {
         this.assertIsClosure(int);
     }
-    const ptr = this.castToAddress(int, closure_heap_tag);
+    const ptr = this.castToAddress(int);
     if (to_closure.checked) {
         this.assertHasNumArguments(ptr, to_closure.num_arguments);
     }
@@ -792,8 +792,8 @@ fn compileNeg(this: *Compiler, neg: MIR.Unary) !Value {
     return llvm.LLVMBuildFNeg(this.builder, rhs, "");
 }
 
-fn castToAddress(this: *Compiler, int: Value, tag: usize) Value {
-    return this.castToPtr(llvm.LLVMBuildAnd(this.builder, int, this.intLiteral(~tag), ""));
+fn castToAddress(this: *Compiler, int: Value) Value {
+    return this.castToPtr(llvm.LLVMBuildAnd(this.builder, int, this.intLiteral(address_mask), ""));
 }
 
 fn compileCastToObject(this: *Compiler, to_object: MIR.Cast) !Value {
@@ -802,7 +802,7 @@ fn compileCastToObject(this: *Compiler, to_object: MIR.Cast) !Value {
     if (to_object.checked) {
         this.assertIsObject(int);
     }
-    return this.castToAddress(int, object_heap_tag);
+    return this.castToAddress(int);
 }
 
 fn assertIsObject(this: *Compiler, int: Value) void {
@@ -977,7 +977,8 @@ pub const closure_tag = 2;
 pub const object_heap_tag = heap_tag | object_tag;
 pub const string_heap_tag = heap_tag | string_tag;
 pub const closure_heap_tag = heap_tag | closure_tag;
-pub const heap_tag_mask = ~@as(usize, object_heap_tag | string_heap_tag | closure_heap_tag);
+pub const heap_tag_mask = object_heap_tag | string_heap_tag | closure_heap_tag;
+pub const address_mask = ~@as(usize, heap_tag_mask);
 const function_context_parameter_index = 0;
 const function_parameters_start_index = 1;
 const closure_code_pointer_index = 0;
