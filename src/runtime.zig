@@ -17,6 +17,16 @@ const Object = struct {
     properties: Properties,
 };
 
+const String = struct {
+    len: usize,
+
+    fn data(this: *String) []u8 {
+        const array: [*]String = @ptrCast(this);
+        const unbounded_data: [*]u8 = @ptrCast(array[1..]);
+        return unbounded_data[0..this.len];
+    }
+};
+
 const allocator = std.heap.c_allocator;
 
 export fn fail(reason: [*c]const u8) noreturn {
@@ -49,4 +59,17 @@ export fn getProperty(object: *Object, property: usize) Dyn {
 
 export fn setProperty(object: *Object, property: usize, value: Dyn) void {
     object.properties.put(allocator, property, value) catch fail("failed to allocate memory while setting a property\n");
+}
+
+export fn addStrings(lhs: *String, rhs: *String) *String {
+    const new_len = lhs.len + rhs.len;
+    const new_size = @sizeOf(usize) + new_len + 1;
+    const allocation = allocator.alignedAlloc(u8, @sizeOf(usize), new_size) catch fail("failed to allocate memory while adding two strings\n");
+    const sum: *String = @ptrCast(@alignCast(allocation));
+    sum.len = new_len;
+    const data = sum.data();
+    @memcpy(data[0..lhs.len], lhs.data());
+    @memcpy(data[lhs.len..][0..rhs.len], rhs.data());
+    allocation[allocation.len - 1] = 0;
+    return @ptrCast(sum);
 }

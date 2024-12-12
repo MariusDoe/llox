@@ -25,6 +25,7 @@ const Externals = struct {
     get_property: ExternalFunction = .{},
     set_property: ExternalFunction = .{},
     assert: ExternalFunction = .{},
+    add_strings: ExternalFunction = .{},
 };
 
 const Value = llvm.LLVMValueRef;
@@ -110,6 +111,8 @@ fn addExternalFunctions(this: *Compiler) void {
     this.externals.set_property = this.declareExternalFunction("setProperty", void_type, &set_property_parameters, llvm_false);
     var assert_parameters = [_]Type{ bool_type, this.ptrType() };
     this.externals.assert = this.declareExternalFunction("assert", void_type, &assert_parameters, llvm_false);
+    var add_strings_parameters = [_]Type{ this.ptrType(), this.ptrType() };
+    this.externals.add_strings = this.declareExternalFunction("addStrings", this.ptrType(), &add_strings_parameters, llvm_false);
 }
 
 fn getDefaultTargetMachine(this: *Compiler) !llvm.LLVMTargetMachineRef {
@@ -649,9 +652,49 @@ fn assertHasNumArguments(this: *Compiler, ptr: Value, num_arguments: usize) void
 fn compileAdd(this: *Compiler, add: MIR.Binary) !Value {
     const lhs = try this.compileExpressionRef(add.lhs);
     const rhs = try this.compileExpressionRef(add.rhs);
-    // TODO
-    _ = .{ lhs, rhs };
-    unreachable;
+    const start_block = this.currentBlock();
+    const join_block = this.newBlock();
+    const number_block = this.newBlock();
+    this.assertIsNumber(rhs);
+    const number_sum = this.addNumbers(lhs, rhs);
+    _ = llvm.LLVMBuildBr(this.builder, join_block);
+    const string_block = this.newBlock();
+    this.assert(this.isString(rhs), "needs to be a number or a string\n");
+    this.assertIsString(rhs);
+    const string_sum = this.addStrings(lhs, rhs);
+    _ = llvm.LLVMBuildBr(this.builder, join_block);
+    this.appendTo(start_block);
+    const lhs_is_number = this.isNumber(lhs);
+    _ = llvm.LLVMBuildCondBr(this.builder, lhs_is_number, number_block, string_block);
+    this.appendTo(join_block);
+    const phi = llvm.LLVMBuildPhi(this.builder, this.intType(), "");
+    var incoming_values = [_]Value{ number_sum, string_sum };
+    var incoming_blocks = [_]Block{ number_block, string_block };
+    llvm.LLVMAddIncoming(phi, &incoming_values[0], &incoming_blocks[0], incoming_blocks.len);
+    return phi;
+}
+
+fn isString(this: *Compiler, int: Value) Value {
+    return this.hasTag(int, string_heap_tag);
+}
+
+fn assertIsString(this: *Compiler, int: Value) void {
+    this.assert(this.isString(int), "needs to be a string\n");
+}
+
+fn addNumbers(this: *Compiler, lhs: Value, rhs: Value) Value {
+    const lhs_double = this.castToDouble(lhs);
+    const rhs_double = this.castToDouble(rhs);
+    const sum = llvm.LLVMBuildFAdd(this.builder, lhs_double, rhs_double, "");
+    return this.castToInt(sum);
+}
+
+fn addStrings(this: *Compiler, lhs: Value, rhs: Value) Value {
+    const lhs_string = this.castToAddress(lhs);
+    const rhs_string = this.castToAddress(rhs);
+    var arguments = [_]Value{ lhs_string, rhs_string };
+    const sum = this.callExternal(this.externals.add_strings, &arguments);
+    return this.castToInt(sum);
 }
 
 fn compileShortCircuiting(
