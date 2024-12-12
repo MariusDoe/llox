@@ -833,16 +833,18 @@ fn compileThis(this: *Compiler, context_member: MIR.ContextMember) Value {
 
 fn compileString(this: *Compiler, string: MIR.String) !Value {
     const value = string.get(this.mir.source.content);
-    const c_string = try this.allocator.dupeZ(u8, value);
-    defer this.allocator.free(c_string);
-    const pointer = llvm.LLVMBuildGlobalStringPtr(this.builder, c_string, "");
-    var values = [_]Value{ pointer, this.intLiteral(value.len) };
-    const global = llvm.LLVMAddGlobal(this.module, this.stringType(), "");
+    const struct_memory = try this.allocator.alignedAlloc(u8, @sizeOf(usize), @sizeOf(usize) + value.len + 1);
+    defer this.allocator.free(struct_memory);
+    const len: *usize = @ptrCast(@alignCast(struct_memory));
+    len.* = value.len;
+    @memcpy(struct_memory[@sizeOf(usize)..][0..value.len], value);
+    struct_memory[struct_memory.len - 1] = 0;
+    const array = llvm.LLVMConstStringInContext(this.llvm_context, struct_memory.ptr, @intCast(struct_memory.len), llvm_true);
+    const global = llvm.LLVMAddGlobal(this.module, llvm.LLVMTypeOf(array), "");
     llvm.LLVMSetLinkage(global, llvm.LLVMPrivateLinkage);
     llvm.LLVMSetUnnamedAddr(global, llvm_true);
     llvm.LLVMSetGlobalConstant(global, llvm_true);
-    const string_struct = llvm.LLVMConstNamedStruct(this.stringType(), &values[0], values.len);
-    llvm.LLVMSetInitializer(global, string_struct);
+    llvm.LLVMSetInitializer(global, array);
     return global;
 }
 
@@ -984,11 +986,6 @@ fn intType(this: *Compiler) Type {
 
 fn ptrType(this: *Compiler) Type {
     return llvm.LLVMPointerTypeInContext(this.llvm_context, default_address_space);
-}
-
-fn stringType(this: *Compiler) Type {
-    var elements = [_]Type{ this.ptrType(), this.intType() };
-    return llvm.LLVMStructType(&elements[0], elements.len, llvm_false);
 }
 
 fn llvmCall(result: c_int) !void {
