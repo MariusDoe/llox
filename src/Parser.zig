@@ -236,6 +236,7 @@ fn parseIf(this: *Parser) !AST.Statement {
     const keyword = try this.expect(.keyword_if);
     _ = try this.expect(.paren_open);
     const condition = try this.addExpression(try this.parseExpression());
+    _ = try this.expect(.paren_close);
     const true_body = try this.parseStatement();
     const true_body_added = try this.addStatement(true_body);
     var span = Span.join(keyword.span, true_body.span);
@@ -292,6 +293,7 @@ fn parseWhile(this: *Parser) !AST.Statement {
     const keyword = try this.expect(.keyword_while);
     _ = try this.expect(.paren_open);
     const condition = try this.addExpression(try this.parseExpression());
+    _ = try this.expect(.paren_close);
     const body = try this.parseStatement();
     const body_added = try this.addStatement(body);
     return .{
