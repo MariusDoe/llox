@@ -457,10 +457,14 @@ fn compileIf(this: *Compiler, if_statement: MIR.If) !void {
     const join_block = this.newBlock();
     const true_block = this.newBlock();
     try this.compileStatements(if_statement.true_body);
-    _ = llvm.LLVMBuildBr(this.builder, join_block);
+    if (!this.isBlockTerminated()) {
+        _ = llvm.LLVMBuildBr(this.builder, join_block);
+    }
     const false_block = this.newBlock();
     try this.compileStatements(if_statement.false_body);
-    _ = llvm.LLVMBuildBr(this.builder, join_block);
+    if (!this.isBlockTerminated()) {
+        _ = llvm.LLVMBuildBr(this.builder, join_block);
+    }
     this.appendTo(start_block);
     _ = llvm.LLVMBuildCondBr(this.builder, condition, true_block, false_block);
     this.appendTo(join_block);
@@ -475,7 +479,9 @@ fn compileWhile(this: *Compiler, while_statement: MIR.While) !void {
     _ = llvm.LLVMBuildCondBr(this.builder, condition, body_block, end_block);
     this.appendTo(body_block);
     try this.compileStatements(while_statement.body);
-    _ = llvm.LLVMBuildBr(this.builder, check_block);
+    if (!this.isBlockTerminated()) {
+        _ = llvm.LLVMBuildBr(this.builder, check_block);
+    }
     this.appendTo(start_block);
     _ = llvm.LLVMBuildBr(this.builder, check_block);
     this.appendTo(end_block);
@@ -945,6 +951,12 @@ fn newFunction(this: *Compiler, name: [:0]const u8, return_type: Type, num_point
 
 fn appendTo(this: *Compiler, block: Block) void {
     llvm.LLVMPositionBuilderAtEnd(this.builder, block);
+}
+
+fn isBlockTerminated(this: *Compiler) bool {
+    const instruction = llvm.LLVMGetLastInstruction(this.currentBlock());
+    if (instruction == null) return false;
+    return llvm.LLVMIsATerminatorInst(instruction) != null;
 }
 
 fn callExternal(this: *Compiler, external: ExternalFunction, arguments: []Value) Value {
