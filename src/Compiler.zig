@@ -1,4 +1,5 @@
 const std = @import("std");
+const layout = @import("layout.zig");
 const llvm = @import("llvm.zig").llvm;
 const MIR = @import("MIR.zig");
 const Parser = @import("Parser.zig");
@@ -205,17 +206,17 @@ fn defineSymbol(this: *Compiler, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags, 
 fn compileDeclareFunction(this: *Compiler, ref: MIR.FunctionRef, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags) !void {
     const start_block = this.currentBlock();
     const mir_function = this.mir.functions.at(ref);
-    const upvalues_offset = function_upvalues_offset;
+    const upvalues_offset = layout.fieldIndex(layout.FunctionClosure, "first_upvalue");
     const closure_type = this.closureType(mir_function.upvalues, upvalues_offset);
     const llvm_function = try this.compileFunction(mir_function.*, upvalues_offset, declareFunctionUpvalues);
     this.appendTo(start_block);
     const closure = this.buildClosureLiteral(llvm_function, closure_type, mir_function.upvalues, upvalues_offset);
-    const dyn = this.fromAddress(closure, closure_heap_tag);
+    const dyn = this.fromAddress(closure, layout.closure_heap_tag);
     this.defineSymbol(symbol, flags, dyn);
 }
 
 fn declareFunctionUpvalues(this: *Compiler, upvalues: MIR.Tree.Symbols.ListStart, upvalues_offset: usize) void {
-    const closure = this.getCurrentFunctionParameter(function_context_parameter_index);
+    const closure = this.getCurrentFunctionParameter(layout.function_context_parameter_index);
     this.declareUpvalues(closure, upvalues, upvalues_offset);
 }
 
@@ -234,7 +235,7 @@ fn compileFunction(
         upvalues_offset: usize,
     ) void,
 ) !Value {
-    const num_ptr_parameters = function_parameters_start_index;
+    const num_ptr_parameters = layout.function_parameters_start_index;
     const num_int_parameters = this.mir.symbols.listLen(mir_function.parameters);
     const llvm_function = try this.newFunction("", this.intType(), num_ptr_parameters, num_int_parameters);
     this.declareParameters(mir_function);
@@ -244,8 +245,8 @@ fn compileFunction(
 }
 
 fn declareParameters(this: *Compiler, mir_function: MIR.Function) void {
-    this.declareParameter(mir_function.context, function_context_parameter_index);
-    var index: usize = function_parameters_start_index;
+    this.declareParameter(mir_function.context, layout.function_context_parameter_index);
+    var index: usize = layout.function_parameters_start_index;
     var iter = this.mir.symbols.iterate(mir_function.parameters);
     while (iter.nextRef().asNullable()) |parameter| : (index += 1) {
         this.declareParameter(parameter, index);
@@ -276,7 +277,7 @@ fn declareUpvalue(this: *Compiler, closure: Value, upvalue: MIR.SymbolRef, upval
 
 fn buildClosureLiteral(this: *Compiler, llvm_function: Value, closure_type: Type, upvalues: MIR.Tree.Symbols.ListStart, upvalues_offset: usize) Value {
     const heap_function = this.allocate(llvm.LLVMGetArrayLength(closure_type));
-    this.storePtrArrayElement(heap_function, closure_code_pointer_index, llvm_function);
+    this.storeField(heap_function, layout.ClosureHeader, "code", llvm_function);
     var index: usize = upvalues_offset;
     var iter = this.mir.symbols.iterate(upvalues);
     while (iter.next()) |upvalue| : (index += 1) {
@@ -295,9 +296,9 @@ fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol: MIR.SymbolRef
     else
         null;
     const upvalues_offset: usize = if (superclass) |_|
-        class_upvalues_offset_with_superclass
+        layout.fieldIndex(layout.ClassWithSuper, "first_upvalue")
     else
-        class_upvalues_offset_without_superclass;
+        layout.fieldIndex(layout.ClassWithoutSuper, "first_upvalue");
     const closure_type = this.closureType(mir_class.upvalues, upvalues_offset);
     var own_constructor: ?Value = null;
     const methods = try this.compileMethods(mir_class.*, upvalues_offset, &own_constructor);
@@ -307,27 +308,27 @@ fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol: MIR.SymbolRef
     const constructor = if (own_constructor) |constructor|
         constructor
     else if (superclass) |value|
-        this.loadPtrArrayElement(value, closure_code_pointer_index)
+        this.loadField(value, layout.ClosureHeader, "code")
     else
         try this.emptyConstructor();
     const class = this.buildClosureLiteral(constructor, closure_type, mir_class.upvalues, upvalues_offset);
     const constructor_class = if (own_constructor) |_|
         class
     else if (superclass) |value|
-        this.loadPtrArrayElement(value, class_constructor_class_index)
+        this.loadField(value, layout.ClassHeader, "constructor_class")
     else
         llvm.LLVMConstNull(this.ptrType());
-    this.storePtrArrayElement(class, class_constructor_class_index, constructor_class);
-    this.storePtrArrayElement(class, class_vtable_index, vtable);
+    this.storeField(class, layout.ClassHeader, "constructor_class", constructor_class);
+    this.storeField(class, layout.ClassHeader, "vtable", vtable);
     if (superclass) |value| {
-        this.storePtrArrayElement(class, class_superclass_index, value);
+        this.storeField(class, layout.ClassWithSuper, "superclass", value);
     }
-    const dyn = this.fromAddress(class, class_heap_tag);
+    const dyn = this.fromAddress(class, layout.class_heap_tag);
     this.defineSymbol(symbol, flags, dyn);
 }
 
 fn isClass(this: *Compiler, int: Value) Value {
-    return this.hasTag(int, class_heap_tag);
+    return this.hasTag(int, layout.class_heap_tag);
 }
 
 fn assertIsClass(this: *Compiler, int: Value) void {
@@ -366,8 +367,8 @@ fn compileMethod(this: *Compiler, method: MIR.Method, upvalues_offset: usize, co
 }
 
 fn declareMethodUpvalues(this: *Compiler, upvalues: MIR.Tree.Symbols.ListStart, upvalues_offset: usize) void {
-    const context = this.getCurrentFunctionParameter(function_context_parameter_index);
-    const class = this.loadPtrArrayElement(context, method_class_index);
+    const context = this.getCurrentFunctionParameter(layout.function_context_parameter_index);
+    const class = this.loadField(context, layout.MethodClosure, "class");
     this.declareUpvalues(class, upvalues, upvalues_offset);
 }
 
@@ -376,7 +377,7 @@ fn compileConstructor(this: *Compiler, method: MIR.Method, init_function: Value)
     const num_parameters = this.mir.symbols.listLen(parameters);
     const function = try this.newFunction("", this.intType(), 1, num_parameters);
     const subclass = this.getCurrentFunctionParameter(0);
-    const class = this.loadPtrArrayElement(subclass, class_constructor_class_index);
+    const class = this.loadField(subclass, layout.ClassHeader, "constructor_class");
     const object = this.allocateObject(subclass);
     const init_closure = this.buildMethodClosureLiteral(init_function, object, class);
     var parameter_types = try std.ArrayList(Type).initCapacity(this.allocator, 1 + num_parameters);
@@ -391,7 +392,7 @@ fn compileConstructor(this: *Compiler, method: MIR.Method, init_function: Value)
         try arguments.append(this.getCurrentFunctionParameter(1 + index));
     }
     _ = llvm.LLVMBuildCall2(this.builder, init_type, init_function, arguments.items.ptr, @intCast(arguments.items.len), "");
-    const dyn = this.fromAddress(object, object_heap_tag);
+    const dyn = this.fromAddress(object, layout.object_heap_tag);
     _ = llvm.LLVMBuildRet(this.builder, dyn);
     return function;
 }
@@ -401,7 +402,7 @@ fn emptyConstructor(this: *Compiler) !Value {
     this.empty_constructor = try this.newFunction("", this.intType(), 1, 0);
     const subclass = this.getCurrentFunctionParameter(0);
     const object = this.allocateObject(subclass);
-    const dyn = this.fromAddress(object, object_heap_tag);
+    const dyn = this.fromAddress(object, layout.object_heap_tag);
     _ = llvm.LLVMBuildRet(this.builder, dyn);
     return this.empty_constructor;
 }
@@ -421,7 +422,7 @@ fn compileVtable(this: *Compiler, has_superclass: bool, methods: std.ArrayList(C
     const start_block = this.currentBlock();
     const else_block = this.newBlock();
     if (has_superclass) {
-        const superclass = this.loadPtrArrayElement(class_parameter, class_superclass_index);
+        const superclass = this.loadField(class_parameter, layout.ClassWithSuper, "superclass");
         const closure = this.callVtable(superclass, this_parameter, property_parameter);
         _ = llvm.LLVMBuildRet(this.builder, closure);
     } else {
@@ -445,9 +446,9 @@ fn compileVtable(this: *Compiler, has_superclass: bool, methods: std.ArrayList(C
 
 fn buildMethodClosureLiteral(this: *Compiler, function: Value, this_pointer: Value, class_pointer: Value) Value {
     const closure = this.allocate(3);
-    this.storePtrArrayElement(closure, closure_code_pointer_index, function);
-    this.storePtrArrayElement(closure, method_this_index, this_pointer);
-    this.storePtrArrayElement(closure, method_class_index, class_pointer);
+    this.storeField(closure, layout.ClosureHeader, "code", function);
+    this.storeField(closure, layout.MethodClosure, "this", this_pointer);
+    this.storeField(closure, layout.MethodClosure, "class", class_pointer);
     return closure;
 }
 
@@ -604,7 +605,7 @@ fn compileNot(this: *Compiler, not: MIR.Unary) !Value {
 }
 
 fn compileBool(this: *Compiler, boolean: MIR.Boolean) Value {
-    return this.castToInt(this.intLiteral(if (boolean.value) true_encoding else false_encoding));
+    return this.castToInt(this.intLiteral(if (boolean.value) layout.true_encoding else layout.false_encoding));
 }
 
 fn compileIsTruthy(this: *Compiler, is_truthy: MIR.Unary) !Value {
@@ -614,9 +615,9 @@ fn compileIsTruthy(this: *Compiler, is_truthy: MIR.Unary) !Value {
 
 fn compileSuper(this: *Compiler, super: MIR.Super) !Value {
     const context = this.loadSymbol(super.method_context, this.ptrType());
-    const this_object = this.loadPtrArrayElement(context, method_this_index);
-    const class = this.loadPtrArrayElement(context, method_class_index);
-    const superclass = this.loadPtrArrayElement(class, class_superclass_index);
+    const this_object = this.loadField(context, layout.MethodClosure, "this");
+    const class = this.loadField(context, layout.MethodClosure, "class");
+    const superclass = this.loadField(class, layout.ClassWithSuper, "superclass");
     const closure = this.callVtable(superclass, this_object, this.intLiteral(super.rhs.id));
     const not_null = llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntNE, this.castToInt(closure), this.intLiteral(0), "");
     this.assert(not_null, "missing method on superclass\n");
@@ -624,7 +625,7 @@ fn compileSuper(this: *Compiler, super: MIR.Super) !Value {
 }
 
 fn callVtable(this: *Compiler, class: Value, this_object: Value, property: Value) Value {
-    const vtable = this.loadPtrArrayElement(class, class_vtable_index);
+    const vtable = this.loadField(class, layout.ClassHeader, "vtable");
     var parameters = [_]Type{ this.ptrType(), this.ptrType(), this.intType() };
     const typ = llvm.LLVMFunctionType(this.ptrType(), &parameters[0], parameters.len, llvm_false);
     var arguments = [_]Value{ class, this_object, property };
@@ -645,7 +646,7 @@ fn compileCastToClosure(this: *Compiler, to_closure: MIR.CastToClosure) !Value {
 }
 
 fn isClosure(this: *Compiler, int: Value) Value {
-    return this.hasTagCustomMask(int, closure_heap_tag, heap_tag_mask & ~@as(usize, 1));
+    return this.hasTagCustomMask(int, layout.closure_heap_tag, layout.heap_tag_mask & ~@as(usize, 1));
 }
 
 fn assertIsClosure(this: *Compiler, int: Value) void {
@@ -684,7 +685,7 @@ fn compileAdd(this: *Compiler, add: MIR.Binary) !Value {
 }
 
 fn isString(this: *Compiler, int: Value) Value {
-    return this.hasTag(int, string_heap_tag);
+    return this.hasTag(int, layout.string_heap_tag);
 }
 
 fn assertIsString(this: *Compiler, int: Value) void {
@@ -776,13 +777,13 @@ fn compileAssignDot(this: *Compiler, assign_dot: MIR.AssignDot) !Value {
 }
 
 fn compileNil(this: *Compiler) Value {
-    return this.intLiteral(nil_encoding);
+    return this.intLiteral(layout.nil_encoding);
 }
 
 fn compileFromBool(this: *Compiler, from_bool: MIR.Unary) !Value {
     const rhs = try this.compileExpressionRef(from_bool.rhs);
     const int = llvm.LLVMBuildZExt(this.builder, rhs, this.intType(), "");
-    return llvm.LLVMBuildSub(this.builder, this.intLiteral(false_encoding), int, "");
+    return llvm.LLVMBuildSub(this.builder, this.intLiteral(layout.false_encoding), int, "");
 }
 
 fn fromAddress(this: *Compiler, rhs: Value, tag: usize) Value {
@@ -796,11 +797,11 @@ fn compileFromAddress(this: *Compiler, unary: MIR.Unary, tag: usize) !Value {
 }
 
 fn compileFromClosure(this: *Compiler, from_closure: MIR.Unary) !Value {
-    return try this.compileFromAddress(from_closure, closure_heap_tag);
+    return try this.compileFromAddress(from_closure, layout.closure_heap_tag);
 }
 
 fn compileFromObject(this: *Compiler, from_object: MIR.Unary) !Value {
-    return try this.compileFromAddress(from_object, object_heap_tag);
+    return try this.compileFromAddress(from_object, layout.object_heap_tag);
 }
 
 fn compileFromNumber(this: *Compiler, from_number: MIR.Unary) !Value {
@@ -809,7 +810,7 @@ fn compileFromNumber(this: *Compiler, from_number: MIR.Unary) !Value {
 }
 
 fn compileFromString(this: *Compiler, from_string: MIR.Unary) !Value {
-    return try this.compileFromAddress(from_string, string_heap_tag);
+    return try this.compileFromAddress(from_string, layout.string_heap_tag);
 }
 
 fn compileSymbol(this: *Compiler, symbol: MIR.SymbolRef) Value {
@@ -858,7 +859,7 @@ fn compileNeg(this: *Compiler, neg: MIR.Unary) !Value {
 }
 
 fn castToAddress(this: *Compiler, int: Value) Value {
-    return this.castToPtr(llvm.LLVMBuildAnd(this.builder, int, this.intLiteral(address_mask), ""));
+    return this.castToPtr(llvm.LLVMBuildAnd(this.builder, int, this.intLiteral(layout.address_mask), ""));
 }
 
 fn compileCastToObject(this: *Compiler, to_object: MIR.Cast) !Value {
@@ -871,7 +872,7 @@ fn compileCastToObject(this: *Compiler, to_object: MIR.Cast) !Value {
 }
 
 fn isObject(this: *Compiler, int: Value) Value {
-    return this.hasTag(int, object_heap_tag);
+    return this.hasTag(int, layout.object_heap_tag);
 }
 
 fn assertIsObject(this: *Compiler, int: Value) void {
@@ -880,7 +881,7 @@ fn assertIsObject(this: *Compiler, int: Value) void {
 
 fn compileThis(this: *Compiler, context_member: MIR.ContextMember) Value {
     const context = this.loadSymbol(context_member.context, this.ptrType());
-    return this.loadPtrArrayElement(context, method_this_index);
+    return this.loadField(context, layout.MethodClosure, "this");
 }
 
 fn compileString(this: *Compiler, string: MIR.String) !Value {
@@ -912,7 +913,7 @@ fn hasTagCustomMask(this: *Compiler, int: Value, expected_tag: usize, tag_mask: 
 }
 
 fn hasTag(this: *Compiler, int: Value, expected_tag: usize) Value {
-    return this.hasTagCustomMask(int, expected_tag, heap_tag_mask);
+    return this.hasTagCustomMask(int, expected_tag, layout.heap_tag_mask);
 }
 
 fn currentBlock(this: *Compiler) Block {
@@ -980,16 +981,16 @@ fn loadSymbol(this: *Compiler, symbol: MIR.SymbolRef, typ: Type) Value {
 
 fn isFalsy(this: *Compiler, value: Value) Value {
     const int = this.castToInt(value);
-    return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntUGE, int, this.intLiteral(false_encoding), "");
+    return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntUGE, int, this.intLiteral(layout.false_encoding), "");
 }
 
 fn isTruthy(this: *Compiler, value: Value) Value {
     const int = this.castToInt(value);
-    return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntULE, int, this.intLiteral(true_encoding), "");
+    return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntULE, int, this.intLiteral(layout.true_encoding), "");
 }
 
 fn isNumber(this: *Compiler, int: Value) Value {
-    return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntULE, int, this.intLiteral(heap_tag), "");
+    return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntULE, int, this.intLiteral(layout.heap_tag), "");
 }
 
 fn intLiteral(this: *Compiler, value: u64) Value {
@@ -1007,9 +1008,17 @@ fn loadPtrArrayElement(this: *Compiler, array: Value, index: usize) Value {
     return llvm.LLVMBuildLoad2(this.builder, this.ptrType(), pointer, "");
 }
 
+fn loadField(this: *Compiler, object: Value, comptime T: type, comptime field: []const u8) Value {
+    return this.loadPtrArrayElement(object, layout.fieldIndex(T, field));
+}
+
 fn storePtrArrayElement(this: *Compiler, array: Value, index: usize, value: Value) void {
     const pointer = this.ptrArrayElementReference(array, index);
     _ = llvm.LLVMBuildStore(this.builder, value, pointer);
+}
+
+fn storeField(this: *Compiler, object: Value, comptime T: type, comptime field: []const u8, value: Value) void {
+    this.storePtrArrayElement(object, layout.fieldIndex(T, field), value);
 }
 
 fn castTo(this: *Compiler, value: Value, typ: Type) Value {
@@ -1043,6 +1052,7 @@ fn intType(this: *Compiler) Type {
 }
 
 fn ptrType(this: *Compiler) Type {
+    const default_address_space = 0;
     return llvm.LLVMPointerTypeInContext(this.llvm_context, default_address_space);
 }
 
@@ -1052,33 +1062,5 @@ fn llvmCall(result: c_int) !void {
     }
 }
 
-const true_encoding = 0xfffffffffffffffd;
-const false_encoding = 0xfffffffffffffffe;
-const nil_encoding = 0xffffffffffffffff;
-pub const heap_tag = 0xfff0000000000000;
-pub const object_tag = 0;
-pub const string_tag = 1;
-pub const closure_tag = 2;
-pub const class_tag = 3;
-pub const object_heap_tag = heap_tag | object_tag;
-pub const string_heap_tag = heap_tag | string_tag;
-pub const closure_heap_tag = heap_tag | closure_tag;
-pub const class_heap_tag = heap_tag | class_tag;
-pub const heap_tag_mask = object_heap_tag | string_heap_tag | closure_heap_tag | class_heap_tag;
-pub const address_mask = ~@as(usize, heap_tag_mask);
-const function_context_parameter_index = 0;
-const function_parameters_start_index = 1;
-const closure_code_pointer_index = 0;
-const function_upvalues_offset = 1;
-const method_this_index = 1;
-const method_class_index = 2;
-const class_constructor_class_index = 1;
-const class_vtable_index = 2;
-const class_superclass_index = 3;
-const class_upvalues_offset_without_superclass = class_vtable_index + 1;
-const class_upvalues_offset_with_superclass = class_superclass_index + 1;
-const object_class_index = 0;
-
-const default_address_space = 0;
 const llvm_false = 0;
 const llvm_true = 1;

@@ -1,0 +1,85 @@
+const std = @import("std");
+
+pub const true_encoding = 0xfffffffffffffffd;
+pub const false_encoding = 0xfffffffffffffffe;
+pub const nil_encoding = 0xffffffffffffffff;
+// heap_tag == largest integer representation of double that is not NaN (positive infinity)
+pub const heap_tag = 0xfff0000000000000;
+pub const object_tag = 0;
+pub const string_tag = 1;
+pub const closure_tag = 2;
+pub const class_tag = 3;
+pub const object_heap_tag = heap_tag | object_tag;
+pub const string_heap_tag = heap_tag | string_tag;
+pub const closure_heap_tag = heap_tag | closure_tag;
+pub const class_heap_tag = heap_tag | class_tag;
+pub const heap_tag_mask = object_heap_tag | string_heap_tag | closure_heap_tag | class_heap_tag;
+pub const address_mask = ~@as(usize, heap_tag_mask);
+
+pub fn fieldIndex(comptime T: type, comptime name: []const u8) usize {
+    const offset = @offsetOf(T, name);
+    if (offset % 8 != 0) {
+        @compileError("field is not aligned to 8 bytes");
+    }
+    return offset / 8;
+}
+
+pub const Dyn = usize;
+
+pub const Properties = std.AutoHashMapUnmanaged(usize, Dyn);
+
+// can't be packed or extern because Properties isn't
+pub const Object = struct {
+    class: *ClassHeader,
+    properties: Properties,
+
+    pub fn init(this: *Object, class: *ClassHeader) void {
+        this.class = class;
+        this.properties = .{};
+    }
+};
+
+pub const String = packed struct {
+    len: usize,
+
+    pub fn data(this: *String) []u8 {
+        const array: [*]String = @ptrCast(this);
+        const unbounded_data: [*]u8 = @ptrCast(array[1..]);
+        return unbounded_data[0..this.len];
+    }
+};
+
+pub const ClosureHeader = packed struct {
+    code: *const fn (closure: *ClosureHeader, ...) callconv(.C) Dyn,
+};
+
+pub const MethodClosure = packed struct {
+    header: ClosureHeader,
+    this: *Object,
+    class: *ClassHeader,
+};
+
+pub const FunctionClosure = packed struct {
+    header: ClosureHeader,
+    first_upvalue: *Dyn,
+};
+
+pub const ClassHeader = packed struct {
+    header: ClosureHeader,
+    constructor_class: *ClassHeader,
+    vtable: *const fn (class: *ClassHeader, object: *Object, property: usize) callconv(.C) ?*ClosureHeader,
+};
+
+pub const ClassWithoutSuper = packed struct {
+    header: ClassHeader,
+    first_upvalue: *Dyn,
+};
+
+pub const ClassWithSuper = packed struct {
+    header: ClassHeader,
+    superclass: *ClassHeader,
+    first_upvalue: *Dyn,
+};
+
+pub const function_context_parameter_index = 0;
+pub const function_parameters_start_index = 1;
