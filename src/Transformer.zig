@@ -65,17 +65,13 @@ fn deinit(this: *Transformer) void {
 const StatementsList = MIR.Tree.Statements.ListStart;
 
 fn transformProgram(this: *Transformer) !void {
-    this.mir.program = try this.transformBlockStatements(this.ast.program);
+    try this.pushScope();
+    defer this.popScope();
+    this.mir.program = try this.transformStatements(this.ast.program);
 }
 
 fn fail(this: Transformer, span: Span, comptime format: []const u8, args: anytype) !noreturn {
     return try this.ast.source.fail(span, format, args);
-}
-
-fn transformBlockStatements(this: *Transformer, statements: AST.Tree.Statements.ListStart) !StatementsList {
-    try this.pushScope();
-    defer this.popScope();
-    return try this.transformStatements(statements);
 }
 
 fn transformStatements(this: *Transformer, statements: AST.Tree.Statements.ListStart) !StatementsList {
@@ -336,7 +332,9 @@ fn transformPrint(this: *Transformer, unary: AST.Unary, span: Span) !void {
 }
 
 fn transformBlock(this: *Transformer, block: AST.Block) !void {
-    _ = try this.transformBlockStatements(block.statements);
+    try this.pushScope();
+    defer this.popScope();
+    return try this.transformStatementsIntoCurrentList(block.statements);
 }
 
 fn transformExpressionStatement(this: *Transformer, ref: AST.ExpressionRef, span: Span) !void {
