@@ -81,7 +81,7 @@ fn transformBlockStatements(this: *Transformer, statements: AST.Tree.Statements.
 fn transformStatements(this: *Transformer, statements: AST.Tree.Statements.ListStart) !StatementsList {
     try this.pushNewStatementsList();
     try this.transformStatementsIntoCurrentList(statements);
-    return this.popStatementsList();
+    return try this.popStatementsList(false);
 }
 
 fn transformStatementsIntoCurrentList(this: *Transformer, statements: AST.Tree.Statements.ListStart) !void {
@@ -98,7 +98,7 @@ fn transformStatementRef(this: *Transformer, statement: AST.StatementRef) !State
 fn transformStatement(this: *Transformer, statement: AST.Statement) !StatementsList {
     try this.pushNewStatementsList();
     try this.transformStatementIntoCurrentList(statement);
-    return this.popStatementsList();
+    return try this.popStatementsList(false);
 }
 
 fn transformStatementRefIntoCurrentList(this: *Transformer, statement: AST.StatementRef) !void {
@@ -107,20 +107,20 @@ fn transformStatementRefIntoCurrentList(this: *Transformer, statement: AST.State
 
 fn transformStatementIntoCurrentList(this: *Transformer, statement: AST.Statement) anyerror!void {
     switch (statement.kind) {
-        .decl_class => |class| try this.transformClass(class),
-        .decl_function => |function| try this.transformFunction(function),
-        .decl_variable => |variable| try this.transformVariable(variable),
-        .stmt_if => |if_statement| try this.transformIf(if_statement),
-        .stmt_for => |for_statement| try this.transformFor(for_statement),
-        .stmt_while => |while_statement| try this.transformWhile(while_statement),
+        .decl_class => |class| try this.transformClass(class, statement.span),
+        .decl_function => |function| try this.transformFunction(function, statement.span),
+        .decl_variable => |variable| try this.transformVariable(variable, statement.span),
+        .stmt_if => |if_statement| try this.transformIf(if_statement, statement.span),
+        .stmt_for => |for_statement| try this.transformFor(for_statement, statement.span),
+        .stmt_while => |while_statement| try this.transformWhile(while_statement, statement.span),
         .stmt_return => |return_statement| try this.transformReturn(return_statement, statement.span),
-        .stmt_print => |unary| try this.transformPrint(unary),
+        .stmt_print => |unary| try this.transformPrint(unary, statement.span),
         .stmt_block => |block| try this.transformBlock(block),
-        .stmt_expression => |expression| try this.transformExpressionStatement(expression),
+        .stmt_expression => |expression| try this.transformExpressionStatement(expression, statement.span),
     }
 }
 
-fn transformClass(this: *Transformer, ast_class: AST.Class) !void {
+fn transformClass(this: *Transformer, ast_class: AST.Class, span: Span) !void {
     var mir_methods = this.mir.methods.newListBuilder();
     const superclass = if (ast_class.super_class.isNull())
         MIR.SymbolRef.Optional.initNull()
@@ -136,7 +136,7 @@ fn transformClass(this: *Transformer, ast_class: AST.Class) !void {
     _ = try this.addAndDeclareSymbol(ast_class.name, .{
         .kind = .{ .class = ref },
         .flags = MIR.SymbolFlags.initOne(.read_only),
-    });
+    }, span);
     var ast_methods_iter = this.ast.methods.iterate(ast_class.methods);
     while (ast_methods_iter.next()) |ast_method| {
         const mir_method = try this.transformMethod(ast_method.*, ref);
@@ -154,13 +154,13 @@ fn transformMethod(this: *Transformer, ast_method: AST.Function, class: MIR.Clas
     };
 }
 
-fn transformFunction(this: *Transformer, function: AST.Function) !void {
+fn transformFunction(this: *Transformer, function: AST.Function, span: Span) !void {
     const symbol = try this.addAndDeclareSymbol(function.name, .{
         .kind = .{
             .function = undefined, // replaced below
         },
         .flags = MIR.SymbolFlags.initOne(.read_only),
-    });
+    }, span);
     const ref = try this.transformFunctionOrMethod(function, MIR.ClassRef.Optional.initNull());
     this.mir.symbols.at(symbol).kind.function = ref;
 }
@@ -209,12 +209,12 @@ fn transformFunctionOrMethod(this: *Transformer, function: AST.Function, contain
     scope.function = ref.asOptional();
     scope.class = containing_class;
     _ = try this.transformStatementsIntoCurrentList(function.body.statements);
-    const body = this.popStatementsList();
+    const body = try this.popStatementsList(true);
     this.mir.functions.at(ref).body = body;
     return ref;
 }
 
-fn transformVariable(this: *Transformer, variable: AST.Variable) !void {
+fn transformVariable(this: *Transformer, variable: AST.Variable, span: Span) !void {
     try this.reserveSymbol(variable.lhs);
     const rhs: MIR.Expression = if (this.ast.expressions.get(variable.rhs)) |rhs|
         try this.transformDynExpression(rhs.*)
@@ -224,14 +224,14 @@ fn transformVariable(this: *Transformer, variable: AST.Variable) !void {
     const symbol = try this.addAndDeclareSymbol(variable.lhs, .{
         .kind = .{ .variable = .{ .name = variable.lhs } },
         .flags = MIR.SymbolFlags.initEmpty(),
-    });
+    }, span);
     const assignment = try this.addExpression(.{
         .dyn_assign_symbol_dyn = .{
             .lhs = symbol,
             .rhs = rhs_added,
         },
     });
-    try this.addStatement(.{ .stmt_expr = assignment });
+    try this.addStatement(.{ .stmt_expr = assignment }, span);
 }
 
 fn markWritten(this: *Transformer, symbol_ref: MIR.SymbolRef, span: Span) !void {
@@ -243,7 +243,7 @@ fn markWritten(this: *Transformer, symbol_ref: MIR.SymbolRef, span: Span) !void 
     }
 }
 
-fn transformIf(this: *Transformer, if_statement: AST.If) !void {
+fn transformIf(this: *Transformer, if_statement: AST.If, span: Span) !void {
     const condition = try this.transformCondition(if_statement.condition);
     const true_body = try this.transformStatementRef(if_statement.true_body);
     const false_body = if (if_statement.false_body.asNullable()) |statements|
@@ -254,10 +254,10 @@ fn transformIf(this: *Transformer, if_statement: AST.If) !void {
         .condition = condition,
         .true_body = true_body,
         .false_body = false_body,
-    } });
+    } }, span);
 }
 
-fn transformFor(this: *Transformer, for_statement: AST.For) !void {
+fn transformFor(this: *Transformer, for_statement: AST.For, span: Span) !void {
     try this.pushScope();
     defer this.popScope();
     if (this.ast.statements.get(for_statement.initialization)) |initialization| {
@@ -275,20 +275,20 @@ fn transformFor(this: *Transformer, for_statement: AST.For) !void {
             .span = this.ast.expressions.at(advancement).span,
         });
     }
-    const body = this.popStatementsList();
+    const body = try this.popStatementsList(false);
     try this.addStatement(.{ .stmt_while = .{
         .condition = condition,
         .body = body,
-    } });
+    } }, span);
 }
 
-fn transformWhile(this: *Transformer, while_statement: AST.While) !void {
+fn transformWhile(this: *Transformer, while_statement: AST.While, span: Span) !void {
     const condition = try this.transformCondition(while_statement.condition);
     const body = try this.transformStatementRef(while_statement.body);
     try this.addStatement(.{ .stmt_while = .{
         .condition = condition,
         .body = body,
-    } });
+    } }, span);
 }
 
 fn transformCondition(this: *Transformer, expression: AST.ExpressionRef) !MIR.ExpressionRef {
@@ -313,7 +313,7 @@ fn transformReturn(this: *Transformer, return_statement: AST.Return, span: Span)
             transformNil());
     try this.addStatement(.{
         .stmt_return = .{ .rhs = rhs },
-    });
+    }, span);
 }
 
 fn currentFunction(this: *Transformer, is_method: *bool) ?MIR.FunctionRef {
@@ -329,19 +329,19 @@ fn currentFunction(this: *Transformer, is_method: *bool) ?MIR.FunctionRef {
     return null;
 }
 
-fn transformPrint(this: *Transformer, unary: AST.Unary) !void {
+fn transformPrint(this: *Transformer, unary: AST.Unary, span: Span) !void {
     try this.addStatement(.{ .stmt_print = .{
         .rhs = try this.transformAndAddDynExpressionRef(unary.rhs),
-    } });
+    } }, span);
 }
 
 fn transformBlock(this: *Transformer, block: AST.Block) !void {
     _ = try this.transformBlockStatements(block.statements);
 }
 
-fn transformExpressionStatement(this: *Transformer, ref: AST.ExpressionRef) !void {
+fn transformExpressionStatement(this: *Transformer, ref: AST.ExpressionRef, span: Span) !void {
     const expression = try this.transformAndAddDynExpressionRef(ref);
-    try this.addStatement(.{ .stmt_expr = expression });
+    try this.addStatement(.{ .stmt_expr = expression }, span);
 }
 
 fn transformAndAddDynExpressionRef(this: *Transformer, ref: AST.ExpressionRef) !MIR.ExpressionRef {
@@ -663,14 +663,14 @@ fn reserveSymbol(this: *Transformer, identifier: Span) !void {
     try this.bindIdentifier(identifier, MIR.SymbolRef.Optional.initNull());
 }
 
-fn declareSymbol(this: *Transformer, identifier: Span, symbol: MIR.SymbolRef) !void {
+fn declareSymbol(this: *Transformer, identifier: Span, symbol: MIR.SymbolRef, span: Span) !void {
     try this.bindIdentifier(identifier, symbol.asOptional());
-    try this.addStatement(.{ .decl_symbol = symbol });
+    try this.addStatement(.{ .decl_symbol = symbol }, span);
 }
 
-fn addAndDeclareSymbol(this: *Transformer, identifier: Span, symbol: MIR.Symbol) !MIR.SymbolRef {
+fn addAndDeclareSymbol(this: *Transformer, identifier: Span, symbol: MIR.Symbol, span: Span) !MIR.SymbolRef {
     const ref = try this.addSymbol(symbol);
-    try this.declareSymbol(identifier, ref);
+    try this.declareSymbol(identifier, ref, span);
     return ref;
 }
 
@@ -782,17 +782,34 @@ fn pushNewStatementsList(this: *Transformer) !void {
     try this.pushStatementsList(this.mir.statements.newListBuilder());
 }
 
-fn popStatementsList(this: *Transformer) StatementsList {
-    return this.statements_lists.pop().start;
+fn popStatementsList(this: *Transformer, needs_terminator: bool) !StatementsList {
+    const list = this.statements_lists.getLast();
+    if (needs_terminator and !this.isTerminated(list)) {
+        try this.transformReturn(.{
+            .rhs = AST.ExpressionRef.Optional.initNull(),
+        }, Span.initNull());
+    }
+    _ = this.statements_lists.pop();
+    return list.start;
 }
 
 fn addSymbol(this: *Transformer, symbol: MIR.Symbol) !MIR.SymbolRef {
     return try this.mir.symbols.add(symbol);
 }
 
-fn addStatement(this: *Transformer, statement: MIR.Statement) !void {
+fn isTerminated(this: *Transformer, list: MIR.Tree.Statements.ListBuilder) bool {
+    return if (this.mir.statements.get(list.last)) |last|
+        last.* == .stmt_return
+    else
+        false;
+}
+
+fn addStatement(this: *Transformer, statement: MIR.Statement, span: Span) !void {
     const items = this.statements_lists.items;
     const list = &items[items.len - 1];
+    if (this.isTerminated(list.*)) {
+        try this.fail(span, "unreachable code", .{});
+    }
     _ = try list.append(statement);
 }
 
