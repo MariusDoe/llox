@@ -24,6 +24,12 @@ export fn fail(reason: [*c]const u8) noreturn {
     std.process.exit(1);
 }
 
+export fn assert(condition: bool, reason: [*c]const u8) void {
+    if (!condition) {
+        fail(reason);
+    }
+}
+
 export fn allocateObject(class: *Class) *Object {
     const object = allocator.create(Object) catch fail("failed to allocate an object\n");
     object.class = class;

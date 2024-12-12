@@ -24,6 +24,7 @@ const Externals = struct {
     allocate_object: ExternalFunction = .{},
     get_property: ExternalFunction = .{},
     set_property: ExternalFunction = .{},
+    assert: ExternalFunction = .{},
 };
 
 const Value = llvm.LLVMValueRef;
@@ -94,6 +95,7 @@ fn declareExternalFunction(this: *Compiler, name: [:0]const u8, return_type: Typ
 fn addExternalFunctions(this: *Compiler) void {
     const i32_type = llvm.LLVMInt32TypeInContext(this.llvm_context);
     const void_type = llvm.LLVMVoidTypeInContext(this.llvm_context);
+    const bool_type = llvm.LLVMInt1TypeInContext(this.llvm_context);
     var malloc_parameters = [_]Type{this.intType()};
     this.externals.malloc = this.declareExternalFunction("malloc", this.ptrType(), &malloc_parameters, llvm_false);
     var exit_parameters = [_]Type{i32_type};
@@ -106,6 +108,8 @@ fn addExternalFunctions(this: *Compiler) void {
     this.externals.get_property = this.declareExternalFunction("getProperty", this.intType(), &get_property_parameters, llvm_false);
     var set_property_parameters = [_]Type{ this.ptrType(), this.intType(), this.intType() };
     this.externals.set_property = this.declareExternalFunction("setProperty", void_type, &set_property_parameters, llvm_false);
+    var assert_parameters = [_]Type{ bool_type, this.ptrType() };
+    this.externals.assert = this.declareExternalFunction("assert", void_type, &assert_parameters, llvm_false);
 }
 
 fn getDefaultTargetMachine(this: *Compiler) !llvm.LLVMTargetMachineRef {
@@ -594,7 +598,8 @@ fn compileSuper(this: *Compiler, super: MIR.Super) !Value {
     const class = this.loadPtrArrayElement(context, method_class_index);
     const superclass = this.loadPtrArrayElement(class, class_superclass_index);
     const closure = this.callVtable(superclass, this_object, this.intLiteral(super.rhs.id));
-    // TODO: check not null
+    const not_null = llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntNE, this.castToInt(closure), this.intLiteral(0), "");
+    this.assert(not_null, "missing method on superclass\n");
     return closure;
 }
 
@@ -619,10 +624,12 @@ fn compileCastToClosure(this: *Compiler, to_closure: MIR.CastToClosure) !Value {
     return ptr;
 }
 
+fn isClosure(this: *Compiler, int: Value) Value {
+    return this.hasTag(int, closure_heap_tag);
+}
+
 fn assertIsClosure(this: *Compiler, int: Value) void {
-    // TODO
-    _ = .{ this, int };
-    // unreachable;
+    this.assert(this.isClosure(int), "needs to be a function, closure or class\n");
 }
 
 fn assertHasNumArguments(this: *Compiler, ptr: Value, num_arguments: usize) void {
@@ -782,9 +789,7 @@ fn compileCastToNumber(this: *Compiler, to_number: MIR.Cast) !Value {
 }
 
 fn assertIsNumber(this: *Compiler, int: Value) void {
-    // TODO
-    _ = .{ this, int };
-    // unreachable;
+    this.assert(this.isNumber(int), "needs to be a number\n");
 }
 
 fn compileNeg(this: *Compiler, neg: MIR.Unary) !Value {
@@ -805,10 +810,12 @@ fn compileCastToObject(this: *Compiler, to_object: MIR.Cast) !Value {
     return this.castToAddress(int);
 }
 
+fn isObject(this: *Compiler, int: Value) Value {
+    return this.hasTag(int, object_heap_tag);
+}
+
 fn assertIsObject(this: *Compiler, int: Value) void {
-    // TODO
-    _ = .{ this, int };
-    // unreachable;
+    this.assert(this.isObject(int), "needs to be an object\n");
 }
 
 fn compileThis(this: *Compiler, context_member: MIR.ContextMember) Value {
@@ -829,6 +836,17 @@ fn compileString(this: *Compiler, string: MIR.String) !Value {
     const string_struct = llvm.LLVMConstNamedStruct(this.stringType(), &values[0], values.len);
     llvm.LLVMSetInitializer(global, string_struct);
     return global;
+}
+
+fn assert(this: *Compiler, check: Value, reason: [:0]const u8) void {
+    const string = llvm.LLVMBuildGlobalStringPtr(this.builder, reason, "");
+    var arguments = [_]Value{ check, string };
+    _ = this.callExternal(this.externals.assert, &arguments);
+}
+
+fn hasTag(this: *Compiler, int: Value, expected_tag: usize) Value {
+    const actual_tag = llvm.LLVMBuildAnd(this.builder, int, this.intLiteral(expected_tag), "");
+    return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntEQ, actual_tag, this.intLiteral(expected_tag), "");
 }
 
 fn currentBlock(this: *Compiler) Block {
