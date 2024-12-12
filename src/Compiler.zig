@@ -989,7 +989,7 @@ fn isTruthy(this: *Compiler, value: Value) Value {
 }
 
 fn isNumber(this: *Compiler, int: Value) Value {
-    return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntULT, int, this.intLiteral(heap_tag), "");
+    return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntULE, int, this.intLiteral(heap_tag), "");
 }
 
 fn intLiteral(this: *Compiler, value: u64) Value {
