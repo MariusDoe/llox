@@ -69,6 +69,18 @@ pub const FunctionClosure = packed struct {
     first_upvalue: *Dyn,
 };
 
+pub const ClosureMetadata = packed struct {
+    name: [*c]const u8,
+    num_parameters: usize,
+
+    comptime {
+        if (@sizeOf(ClosureMetadata) % word_size != 0) {
+            @compileError("ClosureMetadata should only have word-sized fields");
+        }
+    }
+    pub const num_fields = @sizeOf(ClosureMetadata) / word_size;
+};
+
 pub const ClassHeader = packed struct {
     header: ClosureHeader,
     constructor_class: *ClassHeader,

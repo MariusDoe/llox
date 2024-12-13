@@ -5,6 +5,7 @@ const llvm = llvm_bindings.llvm;
 const llvm19 = llvm_bindings.llvm19;
 const MIR = @import("MIR.zig");
 const Parser = @import("Parser.zig");
+const Span = @import("Span.zig");
 
 const Compiler = @This();
 
@@ -240,10 +241,27 @@ fn compileFunction(
     const num_ptr_parameters = layout.function_parameters_start_index;
     const num_int_parameters = this.mir.symbols.listLen(mir_function.parameters);
     const llvm_function = try this.newFunction("", this.intType(), num_ptr_parameters, num_int_parameters);
+    try this.setPrefixData(llvm_function, mir_function.name, num_int_parameters);
     this.declareParameters(mir_function);
     declareFunctionOrMethodUpvalues(this, mir_function.upvalues, upvalues_offset);
     try this.compileStatements(mir_function.body);
     return llvm_function;
+}
+
+fn setPrefixData(this: *Compiler, function: Value, name_span: Span, num_parameters: usize) !void {
+    const name = try this.buildStringPtrFromSpan(name_span);
+    var values: [layout.ClosureMetadata.num_fields]Value = undefined;
+    values[layout.fieldIndex(layout.ClosureMetadata, "name")] = name;
+    values[layout.fieldIndex(layout.ClosureMetadata, "num_parameters")] = this.intLiteral(num_parameters);
+    const prefix = llvm.LLVMConstStructInContext(this.llvm_context, &values[0], values.len, llvm_false);
+    llvm19.LLVMSetPrefixData(function, prefix);
+}
+
+fn buildStringPtrFromSpan(this: *Compiler, span: Span) !Value {
+    const string = this.mir.source.getSpan(span);
+    const c_string = try this.allocator.dupeZ(u8, string);
+    defer this.allocator.free(c_string);
+    return llvm.LLVMBuildGlobalStringPtr(this.builder, c_string, "");
 }
 
 fn declareParameters(this: *Compiler, mir_function: MIR.Function) void {
