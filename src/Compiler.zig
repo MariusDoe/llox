@@ -780,7 +780,7 @@ fn compileCall(this: *Compiler, call_closure: MIR.Call) !Value {
         try arguments.append(try this.compileExpression(argument.*));
         try parameters.append(this.intType());
     }
-    const function = llvm.LLVMBuildLoad2(this.builder, this.ptrType(), lhs, "");
+    const function = this.loadPtrField(lhs, layout.ClosureHeader, "code");
     const function_type = llvm.LLVMFunctionType(this.intType(), parameters.items.ptr, @intCast(parameters.items.len), llvm_false);
     return llvm.LLVMBuildCall2(this.builder, function_type, function, arguments.items.ptr, @intCast(arguments.items.len), "");
 }
