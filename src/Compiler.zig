@@ -24,7 +24,7 @@ empty_constructor: Value,
 const Externals = struct {
     malloc: ExternalFunction = .{},
     exit: ExternalFunction = .{},
-    printf: ExternalFunction = .{},
+    print: ExternalFunction = .{},
     allocate_object: ExternalFunction = .{},
     get_property: ExternalFunction = .{},
     set_property: ExternalFunction = .{},
@@ -90,8 +90,8 @@ pub fn compile(this: *Compiler) !void {
     ));
 }
 
-fn declareExternalFunction(this: *Compiler, name: [:0]const u8, return_type: Type, parameters: []Type, is_varargs: llvm.LLVMBool) ExternalFunction {
-    const typ = llvm.LLVMFunctionType(return_type, parameters.ptr, @intCast(parameters.len), is_varargs);
+fn declareExternalFunction(this: *Compiler, name: [:0]const u8, return_type: Type, parameters: []Type) ExternalFunction {
+    const typ = llvm.LLVMFunctionType(return_type, parameters.ptr, @intCast(parameters.len), llvm_false);
     const function = llvm.LLVMAddFunction(this.module, name, typ);
     llvm.LLVMSetFunctionCallConv(function, llvm.LLVMCCallConv);
     return .{ .function = function, .typ = typ };
@@ -102,21 +102,21 @@ fn addExternalFunctions(this: *Compiler) void {
     const void_type = llvm.LLVMVoidTypeInContext(this.llvm_context);
     const bool_type = llvm.LLVMInt1TypeInContext(this.llvm_context);
     var malloc_parameters = [_]Type{this.intType()};
-    this.externals.malloc = this.declareExternalFunction("malloc", this.ptrType(), &malloc_parameters, llvm_false);
+    this.externals.malloc = this.declareExternalFunction("malloc", this.ptrType(), &malloc_parameters);
     var exit_parameters = [_]Type{i32_type};
-    this.externals.exit = this.declareExternalFunction("exit", void_type, &exit_parameters, llvm_false);
-    var printf_parameters = [_]Type{this.ptrType()};
-    this.externals.printf = this.declareExternalFunction("printf", i32_type, &printf_parameters, llvm_true);
+    this.externals.exit = this.declareExternalFunction("exit", void_type, &exit_parameters);
+    var print_parameters = [_]Type{this.intType()};
+    this.externals.print = this.declareExternalFunction("print", void_type, &print_parameters);
     var allocate_object_parameters = [_]Type{this.ptrType()};
-    this.externals.allocate_object = this.declareExternalFunction("allocateObject", this.ptrType(), &allocate_object_parameters, llvm_false);
+    this.externals.allocate_object = this.declareExternalFunction("allocateObject", this.ptrType(), &allocate_object_parameters);
     var get_property_parameters = [_]Type{ this.ptrType(), this.intType() };
-    this.externals.get_property = this.declareExternalFunction("getProperty", this.intType(), &get_property_parameters, llvm_false);
+    this.externals.get_property = this.declareExternalFunction("getProperty", this.intType(), &get_property_parameters);
     var set_property_parameters = [_]Type{ this.ptrType(), this.intType(), this.intType() };
-    this.externals.set_property = this.declareExternalFunction("setProperty", void_type, &set_property_parameters, llvm_false);
+    this.externals.set_property = this.declareExternalFunction("setProperty", void_type, &set_property_parameters);
     var assert_parameters = [_]Type{ bool_type, this.ptrType() };
-    this.externals.assert = this.declareExternalFunction("assert", void_type, &assert_parameters, llvm_false);
+    this.externals.assert = this.declareExternalFunction("assert", void_type, &assert_parameters);
     var add_strings_parameters = [_]Type{ this.ptrType(), this.ptrType() };
-    this.externals.add_strings = this.declareExternalFunction("addStrings", this.ptrType(), &add_strings_parameters, llvm_false);
+    this.externals.add_strings = this.declareExternalFunction("addStrings", this.ptrType(), &add_strings_parameters);
 }
 
 fn getDefaultTargetMachine(this: *Compiler) !llvm.LLVMTargetMachineRef {
@@ -517,11 +517,8 @@ fn compileReturn(this: *Compiler, value: MIR.Unary) !void {
 
 fn compilePrint(this: *Compiler, value: MIR.Unary) !void {
     const rhs = try this.compileExpressionRef(value.rhs);
-    // TODO: support values other than doubles
-    const double = this.castToDouble(rhs);
-    const format = llvm.LLVMBuildGlobalStringPtr(this.builder, "%f\n", "");
-    var arguments = [_]Value{ format, double };
-    _ = this.callExternal(this.externals.printf, &arguments);
+    var arguments = [_]Value{rhs};
+    _ = this.callExternal(this.externals.print, &arguments);
 }
 
 fn compileExpressionRef(this: *Compiler, ref: MIR.ExpressionRef) !Value {
