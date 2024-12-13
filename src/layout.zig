@@ -16,12 +16,14 @@ pub const class_heap_tag = heap_tag | class_tag;
 pub const heap_tag_mask = object_heap_tag | string_heap_tag | closure_heap_tag | class_heap_tag;
 pub const address_mask = ~@as(usize, heap_tag_mask);
 
+pub const word_size = @sizeOf(usize);
+
 pub fn fieldIndex(comptime T: type, comptime name: []const u8) usize {
     const offset = @offsetOf(T, name);
-    if (offset % 8 != 0) {
-        @compileError("field is not aligned to 8 bytes");
+    if (offset % word_size != 0) {
+        @compileError("field is not aligned to word size");
     }
-    return offset / 8;
+    return offset / word_size;
 }
 
 pub const Dyn = usize;
@@ -40,7 +42,10 @@ pub const Object = struct {
 };
 
 pub const String = packed struct {
-    len: usize,
+    len: LenType,
+
+    const LenType = usize;
+    pub const len_field_size = @sizeOf(LenType);
 
     pub fn data(this: *String) []u8 {
         const array: [*]String = @ptrCast(this);

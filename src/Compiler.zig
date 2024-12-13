@@ -886,11 +886,12 @@ fn compileThis(this: *Compiler, context_member: MIR.ContextMember) Value {
 
 fn compileString(this: *Compiler, string: MIR.String) !Value {
     const value = string.get(this.mir.source.content);
-    const struct_memory = try this.allocator.alignedAlloc(u8, @sizeOf(usize), @sizeOf(usize) + value.len + 1);
+    const len_field_size = layout.String.len_field_size;
+    const struct_memory = try this.allocator.alignedAlloc(u8, len_field_size, len_field_size + value.len + 1);
     defer this.allocator.free(struct_memory);
     const len: *usize = @ptrCast(@alignCast(struct_memory));
     len.* = value.len;
-    @memcpy(struct_memory[@sizeOf(usize)..][0..value.len], value);
+    @memcpy(struct_memory[len_field_size..][0..value.len], value);
     struct_memory[struct_memory.len - 1] = 0;
     const array = llvm.LLVMConstStringInContext(this.llvm_context, struct_memory.ptr, @intCast(struct_memory.len), llvm_true);
     const global = llvm.LLVMAddGlobal(this.module, llvm.LLVMTypeOf(array), "");

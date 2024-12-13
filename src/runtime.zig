@@ -36,8 +36,9 @@ export fn setProperty(object: *layout.Object, property: usize, value: layout.Dyn
 
 export fn addStrings(lhs: *layout.String, rhs: *layout.String) *layout.String {
     const new_len = lhs.len + rhs.len;
-    const new_size = @sizeOf(usize) + new_len + 1;
-    const allocation = allocator.alignedAlloc(u8, @sizeOf(usize), new_size) catch fail("failed to allocate memory while adding two strings\n");
+    const len_field_size = layout.String.len_field_size;
+    const new_size = len_field_size + new_len + 1;
+    const allocation = allocator.alignedAlloc(u8, len_field_size, new_size) catch fail("failed to allocate memory while adding two strings\n");
     const sum: *layout.String = @ptrCast(@alignCast(allocation));
     sum.len = new_len;
     const data = sum.data();
