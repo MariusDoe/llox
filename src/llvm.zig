@@ -5,3 +5,7 @@ pub const llvm = @cImport({
     @cInclude("llvm-c/TargetMachine.h");
     @cInclude("llvm-c/Analysis.h");
 });
+
+pub const llvm19 = struct {
+    pub extern fn LLVMSetPrefixData(Fn: llvm.LLVMValueRef, prefixData: llvm.LLVMValueRef) void;
+};

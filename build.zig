@@ -4,6 +4,16 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
+    const llvm19 = b.addStaticLibrary(.{
+        .name = "llvm19",
+        .target = target,
+        .optimize = optimize,
+    });
+    llvm19.addCSourceFile(.{
+        .file = b.path("src/llvm19.cpp"),
+    });
+    llvm19.linkLibCpp();
+
     const exe = b.addExecutable(.{
         .name = "llox",
         .root_source_file = b.path("src/main.zig"),
@@ -11,6 +21,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     b.installArtifact(exe);
+    exe.linkLibrary(llvm19);
     exe.linkSystemLibrary2("LLVM", .{ .needed = true });
     exe.linkSystemLibrary2("c", .{ .needed = true });
 

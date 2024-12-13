@@ -1,6 +1,8 @@
 const std = @import("std");
 const layout = @import("layout.zig");
-const llvm = @import("llvm.zig").llvm;
+const llvm_bindings = @import("llvm.zig");
+const llvm = llvm_bindings.llvm;
+const llvm19 = llvm_bindings.llvm19;
 const MIR = @import("MIR.zig");
 const Parser = @import("Parser.zig");
 
