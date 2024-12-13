@@ -215,7 +215,7 @@ fn transformVariable(this: *Transformer, variable: AST.Variable, span: Span) !vo
     const rhs: MIR.Expression = if (this.ast.expressions.get(variable.rhs)) |rhs|
         try this.transformDynExpression(rhs.*)
     else
-        .{ .dyn_nil_literal = {} };
+        transformNil();
     const rhs_added = try this.addExpression(rhs);
     const symbol = try this.addAndDeclareSymbol(variable.lhs, .{
         .kind = .{ .variable = .{ .name = variable.lhs } },
@@ -370,11 +370,11 @@ fn transformDynExpression(this: *Transformer, expression: AST.Expression) anyerr
         .expr_neg => |unary| this.transformNeg(unary),
         .expr_call => |call| this.transformCall(call),
         .expr_dot => |dot| this.transformDot(dot),
-        .leaf_boolean => |boolean| this.transformBoolean(boolean),
+        .leaf_boolean => |boolean| transformBoolean(boolean),
         .leaf_nil => transformNil(),
         .leaf_this => this.transformThis(expression.span),
-        .leaf_number => |number| this.transformNumber(number),
-        .leaf_string => |string| this.transformString(string),
+        .leaf_number => |number| transformNumber(number),
+        .leaf_string => |string| transformString(string),
         .leaf_identifier => this.transformIdentifier(expression.span),
         .leaf_super => |super| this.transformSuper(super, expression.span),
     };
@@ -570,10 +570,8 @@ fn transformDot(this: *Transformer, dot: AST.Dot) !MIR.Expression {
     } };
 }
 
-fn transformBoolean(this: *Transformer, boolean: AST.Boolean) !MIR.Expression {
-    return this.boolToDyn(.{
-        .bool_literal = boolean,
-    });
+fn transformBoolean(boolean: AST.Boolean) !MIR.Expression {
+    return .{ .bool_literal = boolean };
 }
 
 fn transformNil() MIR.Expression {
@@ -587,12 +585,12 @@ fn transformThis(this: *Transformer, span: Span) !MIR.Expression {
     } });
 }
 
-fn transformNumber(this: *Transformer, number: AST.Number) !MIR.Expression {
-    return this.numToDyn(.{ .num_literal = number });
+fn transformNumber(number: AST.Number) !MIR.Expression {
+    return .{ .num_literal = number };
 }
 
-fn transformString(this: *Transformer, string: AST.String) !MIR.Expression {
-    return this.strToDyn(.{ .str_literal = string });
+fn transformString(string: AST.String) !MIR.Expression {
+    return .{ .str_literal = string };
 }
 
 fn transformIdentifier(this: *Transformer, identifier: Span) !MIR.Expression {
