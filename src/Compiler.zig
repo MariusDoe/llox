@@ -328,14 +328,14 @@ fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol: MIR.SymbolRef
     const constructor = if (own_constructor) |constructor|
         constructor
     else if (superclass) |value|
-        this.loadField(value, layout.ClosureHeader, "code")
+        this.loadPtrField(value, layout.ClosureHeader, "code")
     else
         try this.emptyConstructor();
     const class = this.buildClosureLiteral(constructor, closure_type, mir_class.upvalues, upvalues_offset);
     const constructor_class = if (own_constructor) |_|
         class
     else if (superclass) |value|
-        this.loadField(value, layout.ClassHeader, "constructor_class")
+        this.loadPtrField(value, layout.ClassHeader, "constructor_class")
     else
         llvm.LLVMConstNull(this.ptrType());
     this.storeField(class, layout.ClassHeader, "constructor_class", constructor_class);
@@ -390,7 +390,7 @@ fn compileMethod(this: *Compiler, method: MIR.Method, upvalues_offset: usize, co
 
 fn declareMethodUpvalues(this: *Compiler, upvalues: MIR.Tree.Symbols.ListStart, upvalues_offset: usize) void {
     const context = this.getCurrentFunctionParameter(layout.function_context_parameter_index);
-    const class = this.loadField(context, layout.MethodClosure, "class");
+    const class = this.loadPtrField(context, layout.MethodClosure, "class");
     this.declareUpvalues(class, upvalues, upvalues_offset);
 }
 
@@ -399,7 +399,7 @@ fn compileConstructor(this: *Compiler, method: MIR.Method, init_function: Value)
     const num_parameters = this.mir.symbols.listLen(parameters);
     const function = try this.newFunction("", this.intType(), 1, num_parameters);
     const subclass = this.getCurrentFunctionParameter(0);
-    const class = this.loadField(subclass, layout.ClassHeader, "constructor_class");
+    const class = this.loadPtrField(subclass, layout.ClassHeader, "constructor_class");
     const object = this.allocateObject(subclass);
     const init_closure = this.buildMethodClosureLiteral(init_function, object, class);
     var parameter_types = try std.ArrayList(Type).initCapacity(this.allocator, 1 + num_parameters);
@@ -444,7 +444,7 @@ fn compileVtable(this: *Compiler, has_superclass: bool, methods: std.ArrayList(C
     const start_block = this.currentBlock();
     const else_block = this.newBlock();
     if (has_superclass) {
-        const superclass = this.loadField(class_parameter, layout.ClassWithSuper, "superclass");
+        const superclass = this.loadPtrField(class_parameter, layout.ClassWithSuper, "superclass");
         const closure = this.callVtable(superclass, this_parameter, property_parameter);
         _ = llvm.LLVMBuildRet(this.builder, closure);
     } else {
@@ -634,9 +634,9 @@ fn compileIsTruthy(this: *Compiler, is_truthy: MIR.Unary) !Value {
 
 fn compileSuper(this: *Compiler, super: MIR.Super) !Value {
     const context = this.loadSymbol(super.method_context, this.ptrType());
-    const this_object = this.loadField(context, layout.MethodClosure, "this");
-    const class = this.loadField(context, layout.MethodClosure, "class");
-    const superclass = this.loadField(class, layout.ClassWithSuper, "superclass");
+    const this_object = this.loadPtrField(context, layout.MethodClosure, "this");
+    const class = this.loadPtrField(context, layout.MethodClosure, "class");
+    const superclass = this.loadPtrField(class, layout.ClassWithSuper, "superclass");
     const closure = this.callVtable(superclass, this_object, this.intLiteral(super.rhs.id));
     const not_null = llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntNE, this.castToInt(closure), this.intLiteral(0), "");
     this.assert(not_null, "missing method on superclass\n");
@@ -644,7 +644,7 @@ fn compileSuper(this: *Compiler, super: MIR.Super) !Value {
 }
 
 fn callVtable(this: *Compiler, class: Value, this_object: Value, property: Value) Value {
-    const vtable = this.loadField(class, layout.ClassHeader, "vtable");
+    const vtable = this.loadPtrField(class, layout.ClassHeader, "vtable");
     var parameters = [_]Type{ this.ptrType(), this.ptrType(), this.intType() };
     const typ = llvm.LLVMFunctionType(this.ptrType(), &parameters[0], parameters.len, llvm_false);
     var arguments = [_]Value{ class, this_object, property };
@@ -659,7 +659,7 @@ fn compileCastToClosure(this: *Compiler, to_closure: MIR.CastToClosure) !Value {
     }
     const ptr = this.castToAddress(int);
     if (to_closure.checked) {
-        this.assertHasNumArguments(ptr, to_closure.num_arguments);
+        this.assertHasNumParameters(ptr, to_closure.num_arguments);
     }
     return ptr;
 }
@@ -672,10 +672,17 @@ fn assertIsClosure(this: *Compiler, int: Value) void {
     this.assert(this.isClosure(int), "needs to be a function, closure or class\n");
 }
 
-fn assertHasNumArguments(this: *Compiler, ptr: Value, num_arguments: usize) void {
-    // TODO
-    _ = .{ this, ptr, num_arguments };
-    // unreachable;
+fn hasNumParameters(this: *Compiler, closure: Value, expected_num_parameters: usize) Value {
+    const code = this.loadPtrField(closure, layout.ClosureHeader, "code");
+    const code_address = this.castToInt(code);
+    const metadata_address = llvm.LLVMBuildSub(this.builder, code_address, this.intLiteral(@sizeOf(layout.ClosureMetadata)), "");
+    const metadata = this.castToPtr(metadata_address);
+    const actual_num_parameters = this.loadIntField(metadata, layout.ClosureMetadata, "num_parameters");
+    return llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntEQ, actual_num_parameters, this.intLiteral(expected_num_parameters), "");
+}
+
+fn assertHasNumParameters(this: *Compiler, closure: Value, num_arguments: usize) void {
+    this.assert(this.hasNumParameters(closure, num_arguments), "closure called with an invalid number of arguments\n");
 }
 
 fn compileAdd(this: *Compiler, add: MIR.Binary) !Value {
@@ -900,7 +907,7 @@ fn assertIsObject(this: *Compiler, int: Value) void {
 
 fn compileThis(this: *Compiler, context_member: MIR.ContextMember) Value {
     const context = this.loadSymbol(context_member.context, this.ptrType());
-    return this.loadField(context, layout.MethodClosure, "this");
+    return this.loadPtrField(context, layout.MethodClosure, "this");
 }
 
 fn compileString(this: *Compiler, string: MIR.String) !Value {
@@ -1018,23 +1025,35 @@ fn intLiteral(this: *Compiler, value: u64) Value {
     return llvm.LLVMConstInt(this.intType(), value, llvm_false);
 }
 
-fn ptrArrayElementReference(this: *Compiler, array: Value, index: usize) Value {
+fn arrayElementReference(this: *Compiler, array: Value, index: usize) Value {
     const typ = llvm.LLVMArrayType(this.ptrType(), @intCast(index + 1));
     var indices = [_]Value{ this.intLiteral(0), this.intLiteral(index) };
     return llvm.LLVMBuildGEP2(this.builder, typ, array, &indices[0], indices.len, "");
 }
 
-fn loadPtrArrayElement(this: *Compiler, array: Value, index: usize) Value {
-    const pointer = this.ptrArrayElementReference(array, index);
-    return llvm.LLVMBuildLoad2(this.builder, this.ptrType(), pointer, "");
+fn loadArrayElement(this: *Compiler, array: Value, index: usize, element_type: Type) Value {
+    const pointer = this.arrayElementReference(array, index);
+    return llvm.LLVMBuildLoad2(this.builder, element_type, pointer, "");
 }
 
-fn loadField(this: *Compiler, object: Value, comptime T: type, comptime field: []const u8) Value {
-    return this.loadPtrArrayElement(object, layout.fieldIndex(T, field));
+fn loadPtrArrayElement(this: *Compiler, array: Value, index: usize) Value {
+    return this.loadArrayElement(array, index, this.ptrType());
+}
+
+fn loadField(this: *Compiler, object: Value, comptime T: type, comptime field: []const u8, element_type: Type) Value {
+    return this.loadArrayElement(object, layout.fieldIndex(T, field), element_type);
+}
+
+fn loadPtrField(this: *Compiler, object: Value, comptime T: type, comptime field: []const u8) Value {
+    return this.loadField(object, T, field, this.ptrType());
+}
+
+fn loadIntField(this: *Compiler, object: Value, comptime T: type, comptime field: []const u8) Value {
+    return this.loadField(object, T, field, this.intType());
 }
 
 fn storePtrArrayElement(this: *Compiler, array: Value, index: usize, value: Value) void {
-    const pointer = this.ptrArrayElementReference(array, index);
+    const pointer = this.arrayElementReference(array, index);
     _ = llvm.LLVMBuildStore(this.builder, value, pointer);
 }
 
