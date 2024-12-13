@@ -84,6 +84,7 @@ pub const ClosureMetadata = packed struct {
 pub const ClassHeader = packed struct {
     header: ClosureHeader,
     constructor_class: *ClassHeader,
+    name: [*c]const u8,
     vtable: *const fn (class: *ClassHeader, object: *Object, property: usize) callconv(.C) ?*ClosureHeader,
 };
 

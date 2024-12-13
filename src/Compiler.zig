@@ -340,6 +340,8 @@ fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol: MIR.SymbolRef
         llvm.LLVMConstNull(this.ptrType());
     this.storeField(class, layout.ClassHeader, "constructor_class", constructor_class);
     this.storeField(class, layout.ClassHeader, "vtable", vtable);
+    const name = try this.buildStringPtrFromSpan(mir_class.name);
+    this.storeField(class, layout.ClassHeader, "name", name);
     if (superclass) |value| {
         this.storeField(class, layout.ClassWithSuper, "superclass", value);
     }
