@@ -258,6 +258,7 @@ fn setPrefixData(this: *Compiler, function: Value, name_span: Span, num_paramete
 }
 
 fn buildStringPtrFromSpan(this: *Compiler, span: Span) !Value {
+    if (span.isNull()) return llvm.LLVMConstNull(this.ptrType());
     const string = this.mir.source.getSpan(span);
     const c_string = try this.allocator.dupeZ(u8, string);
     defer this.allocator.free(c_string);
@@ -398,6 +399,7 @@ fn compileConstructor(this: *Compiler, method: MIR.Method, init_function: Value)
     const parameters = this.mir.functions.at(method.function).parameters;
     const num_parameters = this.mir.symbols.listLen(parameters);
     const function = try this.newFunction("", this.intType(), 1, num_parameters);
+    try this.setPrefixData(function, Span.initNull(), num_parameters);
     const subclass = this.getCurrentFunctionParameter(0);
     const class = this.loadPtrField(subclass, layout.ClassHeader, "constructor_class");
     const object = this.allocateObject(subclass);
@@ -421,7 +423,9 @@ fn compileConstructor(this: *Compiler, method: MIR.Method, init_function: Value)
 
 fn emptyConstructor(this: *Compiler) !Value {
     if (this.empty_constructor != null) return this.empty_constructor;
-    this.empty_constructor = try this.newFunction("", this.intType(), 1, 0);
+    const num_parameters = 0;
+    this.empty_constructor = try this.newFunction("", this.intType(), 1, num_parameters);
+    try this.setPrefixData(this.empty_constructor, Span.initNull(), num_parameters);
     const subclass = this.getCurrentFunctionParameter(0);
     const object = this.allocateObject(subclass);
     const dyn = this.fromAddress(object, layout.object_heap_tag);
