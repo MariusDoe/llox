@@ -354,6 +354,7 @@ fn transformDynExpression(this: *Transformer, expression: AST.Expression) anyerr
     return switch (expression.kind) {
         .expr_assign_identifier => |assign_identifier| this.transformAssignIdentifier(assign_identifier),
         .expr_assign_dot => |assign_dot| this.transformAssignDot(assign_dot),
+        .expr_assign_index => |assign_index| this.transformAssignIndex(assign_index),
         .expr_or => |binary| this.transformOr(binary),
         .expr_and => |binary| this.transformAnd(binary),
         .expr_eq => |binary| this.transformEq(binary),
@@ -370,6 +371,7 @@ fn transformDynExpression(this: *Transformer, expression: AST.Expression) anyerr
         .expr_neg => |unary| this.transformNeg(unary),
         .expr_call => |call| this.transformCall(call),
         .expr_dot => |dot| this.transformDot(dot),
+        .expr_index => |binary| this.transformIndex(binary),
         .leaf_boolean => |boolean| transformBoolean(boolean),
         .leaf_nil => transformNil(),
         .leaf_this => this.transformThis(expression.span),
@@ -383,6 +385,14 @@ fn transformDynExpression(this: *Transformer, expression: AST.Expression) anyerr
 fn transformAndAddObjExpressionRef(this: *Transformer, expression: AST.ExpressionRef) !MIR.ExpressionRef {
     const rhs = try this.transformAndAddDynExpressionRef(expression);
     return try this.addExpression(.{ .obj_from_dyn = .{
+        .checked = true,
+        .rhs = rhs,
+    } });
+}
+
+fn transformAndAddArrayExpressionRef(this: *Transformer, expression: AST.ExpressionRef) !MIR.ExpressionRef {
+    const rhs = try this.transformAndAddDynExpressionRef(expression);
+    return try this.addExpression(.{ .arr_from_dyn = .{
         .checked = true,
         .rhs = rhs,
     } });
@@ -414,6 +424,19 @@ fn transformAssignDot(this: *Transformer, assign: AST.AssignDot) !MIR.Expression
         .lhs = .{
             .lhs = object,
             .rhs = property,
+        },
+        .rhs = rhs,
+    } };
+}
+
+fn transformAssignIndex(this: *Transformer, assign: AST.AssignIndex) !MIR.Expression {
+    const array = try this.transformAndAddArrayExpressionRef(assign.array);
+    const index = try this.transformAndAddNumExpressionRef(assign.index);
+    const rhs = try this.transformAndAddDynExpressionRef(assign.rhs);
+    return .{ .dyn_assign_index_arr_num_dyn = .{
+        .lhs = .{
+            .lhs = array,
+            .rhs = index,
         },
         .rhs = rhs,
     } };
@@ -565,6 +588,15 @@ fn transformDot(this: *Transformer, dot: AST.Dot) !MIR.Expression {
     const lhs = try this.transformAndAddObjExpressionRef(dot.lhs);
     const rhs = try this.lookupProperty(dot.rhs);
     return .{ .dyn_dot_obj = .{
+        .lhs = lhs,
+        .rhs = rhs,
+    } };
+}
+
+fn transformIndex(this: *Transformer, index: AST.Binary) !MIR.Expression {
+    const lhs = try this.transformAndAddArrayExpressionRef(index.lhs);
+    const rhs = try this.transformAndAddNumExpressionRef(index.rhs);
+    return .{ .dyn_index_arr_num = .{
         .lhs = lhs,
         .rhs = rhs,
     } };

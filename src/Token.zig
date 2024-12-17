@@ -23,6 +23,8 @@ pub const Kind = enum {
     punct_semicolon,
     paren_open,
     paren_close,
+    bracket_open,
+    bracket_close,
     brace_open,
     brace_close,
     // two characters
@@ -67,6 +69,8 @@ pub const Kind = enum {
             .punct_semicolon => "\";\"",
             .paren_open => "\"(\"",
             .paren_close => "\")\"",
+            .bracket_open => "\"[\"",
+            .bracket_close => "\"]\"",
             .brace_open => "\"{\"",
             .brace_close => "\"}\"",
             .op_le => "\"<=\"",

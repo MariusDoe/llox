@@ -338,6 +338,13 @@ fn parseAssignment(this: *Parser) !AST.Expression {
                     .rhs = rhs_added,
                 },
             },
+            .expr_index => |binary| .{
+                .expr_assign_index = .{
+                    .array = binary.lhs,
+                    .index = binary.rhs,
+                    .rhs = rhs_added,
+                },
+            },
             else => return try this.fail(lhs.span, "cannot assign to left-hand side", .{}),
         };
         return .{
@@ -441,16 +448,18 @@ fn parseUnary(this: *Parser) !AST.Expression {
             .span = Span.join(operator.span, inner.span),
         };
     }
-    return try this.parseDotCallChain();
+    return try this.parseCallDotIndexChain();
 }
 
-fn parseDotCallChain(this: *Parser) !AST.Expression {
+fn parseCallDotIndexChain(this: *Parser) !AST.Expression {
     var current = try this.parsePrimary();
-    while (try this.peekIfOneOf(&.{ .paren_open, .op_dot })) |token| {
+    while (try this.peekIfOneOf(&.{ .paren_open, .op_dot, .bracket_open })) |token| {
         current = if (token.kind == .paren_open)
             try this.parseCallAfter(current)
+        else if (token.kind == .op_dot)
+            try this.parseDotAfter(current)
         else
-            try this.parseDotAfter(current);
+            try this.parseIndexAfter(current);
     }
     return current;
 }
@@ -508,6 +517,20 @@ fn parseDotAfter(this: *Parser, current: AST.Expression) !AST.Expression {
             .rhs = rhs,
         } },
         .span = Span.join(current.span, rhs),
+    };
+}
+
+fn parseIndexAfter(this: *Parser, current: AST.Expression) !AST.Expression {
+    const lhs = try this.addExpression(current);
+    _ = try this.expect(.bracket_open);
+    const rhs = try this.addExpression(try this.parseExpression());
+    const close = try this.expect(.bracket_close);
+    return .{
+        .kind = .{ .expr_index = .{
+            .lhs = lhs,
+            .rhs = rhs,
+        } },
+        .span = Span.join(current.span, close.span),
     };
 }
 

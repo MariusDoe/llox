@@ -84,6 +84,24 @@ export fn setProperty(object: *layout.Object, property: usize, value: layout.Dyn
     object.properties.put(allocator, property, value) catch fail("failed to allocate memory while setting a property\n");
 }
 
+export fn setIndex(array: *layout.Array, index: usize, value: layout.Dyn) void {
+    const needed_len = index + 1;
+    const new_len = @max(array.len, needed_len);
+    if (array.capacity < needed_len) {
+        const new_capacity = @max(needed_len, array.capacity * 3 / 2);
+        const new_elements = allocator.alloc(layout.Dyn, new_capacity) catch fail("failed to allocate memory while growing an array");
+        @memcpy(new_elements[0..array.len], array.elements[0..array.len]);
+        @memset(new_elements[array.len..new_capacity], layout.nil_encoding);
+        if (array.capacity != 0) {
+            allocator.free(array.elements[0..array.capacity]);
+        }
+        array.capacity = new_capacity;
+        array.elements = @ptrCast(new_elements);
+    }
+    array.len = new_len;
+    array.elements[index] = value;
+}
+
 export fn addStrings(lhs: *layout.String, rhs: *layout.String) *layout.String {
     const new_len = lhs.len + rhs.len;
     const len_field_size = layout.String.len_field_size;

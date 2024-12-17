@@ -235,6 +235,7 @@ pub const Expression = struct {
 pub const ExpressionKind = union(enum) {
     expr_assign_identifier: AssignIdentifier,
     expr_assign_dot: AssignDot,
+    expr_assign_index: AssignIndex,
     expr_or: Binary,
     expr_and: Binary,
     expr_eq: Binary,
@@ -251,6 +252,7 @@ pub const ExpressionKind = union(enum) {
     expr_neg: Unary,
     expr_call: Call,
     expr_dot: Dot,
+    expr_index: Binary,
     leaf_boolean: Boolean,
     leaf_nil: void,
     leaf_this: void,
@@ -324,6 +326,12 @@ pub const AssignIdentifier = struct {
 pub const AssignDot = struct {
     object: ExpressionRef,
     property: Span,
+    rhs: ExpressionRef,
+};
+
+pub const AssignIndex = struct {
+    array: ExpressionRef,
+    index: ExpressionRef,
     rhs: ExpressionRef,
 };
 

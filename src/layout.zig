@@ -6,14 +6,16 @@ pub const nil_encoding = 0xffffffffffffffff;
 // heap_tag == largest integer representation of double that is not NaN (positive infinity)
 pub const heap_tag = 0xfff0000000000000;
 pub const object_tag = 0;
-pub const string_tag = 1;
+pub const array_tag = 1;
 pub const closure_tag = 2;
 pub const class_tag = 3;
+pub const string_tag = 4;
 pub const object_heap_tag = heap_tag | object_tag;
-pub const string_heap_tag = heap_tag | string_tag;
+pub const array_heap_tag = heap_tag | array_tag;
 pub const closure_heap_tag = heap_tag | closure_tag;
 pub const class_heap_tag = heap_tag | class_tag;
-pub const heap_tag_mask = object_heap_tag | string_heap_tag | closure_heap_tag | class_heap_tag;
+pub const string_heap_tag = heap_tag | string_tag;
+pub const heap_tag_mask = object_heap_tag | array_heap_tag | closure_heap_tag | class_heap_tag | string_heap_tag;
 pub const address_mask = ~@as(usize, heap_tag_mask);
 
 pub const word_size = @sizeOf(usize);
@@ -39,6 +41,12 @@ pub const Object = struct {
         this.class = class;
         this.properties = .{};
     }
+};
+
+pub const Array = struct {
+    len: usize,
+    capacity: usize,
+    elements: [*]Dyn,
 };
 
 pub const String = packed struct {

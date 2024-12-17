@@ -22,12 +22,14 @@ externals: Externals,
 empty_constructor: Value,
 
 const Externals = struct {
+    double_to_int: ExternalFunction = .{},
     malloc: ExternalFunction = .{},
     exit: ExternalFunction = .{},
     print: ExternalFunction = .{},
     allocate_object: ExternalFunction = .{},
     get_property: ExternalFunction = .{},
     set_property: ExternalFunction = .{},
+    set_index: ExternalFunction = .{},
     assert: ExternalFunction = .{},
     add_strings: ExternalFunction = .{},
 };
@@ -101,6 +103,8 @@ fn addExternalFunctions(this: *Compiler) void {
     const i32_type = llvm.LLVMInt32TypeInContext(this.llvm_context);
     const void_type = llvm.LLVMVoidTypeInContext(this.llvm_context);
     const bool_type = llvm.LLVMInt1TypeInContext(this.llvm_context);
+    var double_to_int_parameters = [_]Type{this.doubleType()};
+    this.externals.double_to_int = this.declareExternalFunction("llvm.fptoui.sat.i64.f64", this.intType(), &double_to_int_parameters);
     var malloc_parameters = [_]Type{this.intType()};
     this.externals.malloc = this.declareExternalFunction("malloc", this.ptrType(), &malloc_parameters);
     var exit_parameters = [_]Type{i32_type};
@@ -113,6 +117,8 @@ fn addExternalFunctions(this: *Compiler) void {
     this.externals.get_property = this.declareExternalFunction("getProperty", this.intType(), &get_property_parameters);
     var set_property_parameters = [_]Type{ this.ptrType(), this.intType(), this.intType() };
     this.externals.set_property = this.declareExternalFunction("setProperty", void_type, &set_property_parameters);
+    var set_index_parameters = [_]Type{ this.ptrType(), this.intType(), this.intType() };
+    this.externals.set_index = this.declareExternalFunction("setIndex", void_type, &set_index_parameters);
     var assert_parameters = [_]Type{ bool_type, this.ptrType() };
     this.externals.assert = this.declareExternalFunction("assert", void_type, &assert_parameters);
     var add_strings_parameters = [_]Type{ this.ptrType(), this.ptrType() };
@@ -292,7 +298,7 @@ fn declareUpvalues(this: *Compiler, closure: Value, upvalues: MIR.Tree.Symbols.L
 }
 
 fn declareUpvalue(this: *Compiler, closure: Value, upvalue: MIR.SymbolRef, upvalue_index: usize) void {
-    const value = this.loadPtrArrayElement(closure, upvalue_index);
+    const value = this.loadFixedPtrArrayElement(closure, upvalue_index);
     this.symbolValue(upvalue).* = value;
 }
 
@@ -303,7 +309,7 @@ fn buildClosureLiteral(this: *Compiler, llvm_function: Value, closure_type: Type
     var iter = this.mir.symbols.iterate(upvalues);
     while (iter.next()) |upvalue| : (index += 1) {
         const value = this.symbolValue(upvalue.kind.upvalue.original).*;
-        this.storePtrArrayElement(heap_function, index, value);
+        this.storeFixedPtrArrayElement(heap_function, index, value);
     }
     return heap_function;
 }
@@ -531,6 +537,7 @@ fn compileExpressionRef(this: *Compiler, ref: MIR.ExpressionRef) !Value {
 
 fn compileExpression(this: *Compiler, expression: MIR.Expression) anyerror!Value {
     return switch (expression) {
+        .arr_from_dyn => |cast| try this.compileCastToArray(cast),
         .bool_eq_dyn_dyn => |binary| try this.compileEq(binary),
         .bool_ne_dyn_dyn => |binary| try this.compileNe(binary),
         .bool_lt_num_num => |binary| try this.compileLt(binary),
@@ -547,8 +554,10 @@ fn compileExpression(this: *Compiler, expression: MIR.Expression) anyerror!Value
         .dyn_or_dyn_dyn => |binary| try this.compileOr(binary),
         .dyn_call_closure_dyn => |call| try this.compileCall(call),
         .dyn_dot_obj => |dot| try this.compileDot(dot),
+        .dyn_index_arr_num => |binary| try this.compileIndex(binary),
         .dyn_assign_symbol_dyn => |assign_symbol| try this.compileAssignSymbol(assign_symbol),
         .dyn_assign_dot_obj_dyn => |assign_dot| try this.compileAssignDot(assign_dot),
+        .dyn_assign_index_arr_num_dyn => |assign_index| try this.compileAssignIndex(assign_index),
         .dyn_nil_literal => this.compileNil(),
         .dyn_from_bool => |unary| try this.compileFromBool(unary),
         .dyn_from_closure => |unary| try this.compileFromClosure(unary),
@@ -566,6 +575,23 @@ fn compileExpression(this: *Compiler, expression: MIR.Expression) anyerror!Value
         .obj_this => |context_member| this.compileThis(context_member),
         .str_literal => |string| try this.compileString(string),
     };
+}
+
+fn compileCastToArray(this: *Compiler, to_array: MIR.Cast) !Value {
+    const rhs = try this.compileExpressionRef(to_array.rhs);
+    const int = this.castToInt(rhs);
+    if (to_array.checked) {
+        this.assertIsArray(int);
+    }
+    return this.castToAddress(int);
+}
+
+fn isArray(this: *Compiler, int: Value) Value {
+    return this.hasTag(int, layout.array_heap_tag);
+}
+
+fn assertIsArray(this: *Compiler, int: Value) void {
+    this.assert(this.isArray(int), "needs to be an array\n");
 }
 
 fn compileDynComparison(
@@ -791,6 +817,22 @@ fn compileDot(this: *Compiler, dot: MIR.Dot) !Value {
     return this.callExternal(this.externals.get_property, &arguments);
 }
 
+fn compileIndex(this: *Compiler, index: MIR.Binary) !Value {
+    const lhs = try this.compileExpressionRef(index.lhs);
+    const rhs = try this.compileExpressionRef(index.rhs);
+    const rhs_int = this.doubleToInt(rhs);
+    const len = this.loadIntField(lhs, layout.Array, "len");
+    const in_bounds = llvm.LLVMBuildICmp(this.builder, llvm.LLVMIntULT, rhs_int, len, "");
+    this.assert(in_bounds, "index out of bounds");
+    const elements = this.loadPtrField(lhs, layout.Array, "elements");
+    return this.loadArrayElement(elements, rhs_int, this.intType());
+}
+
+fn doubleToInt(this: *Compiler, double: Value) Value {
+    var arguments = [_]Value{double};
+    return this.callExternal(this.externals.double_to_int, &arguments);
+}
+
 fn compileAssignSymbol(this: *Compiler, assign_symbol: MIR.AssignSymbol) !Value {
     const rhs = try this.compileExpressionRef(assign_symbol.rhs);
     const lhs = this.symbolValue(assign_symbol.lhs).*;
@@ -803,6 +845,16 @@ fn compileAssignDot(this: *Compiler, assign_dot: MIR.AssignDot) !Value {
     const rhs = try this.compileExpressionRef(assign_dot.rhs);
     var arguments = [_]Value{ lhs, this.intLiteral(assign_dot.lhs.rhs.id), rhs };
     _ = this.callExternal(this.externals.set_property, &arguments);
+    return rhs;
+}
+
+fn compileAssignIndex(this: *Compiler, assign_index: MIR.AssignIndex) !Value {
+    const array = try this.compileExpressionRef(assign_index.lhs.lhs);
+    const index = try this.compileExpressionRef(assign_index.lhs.rhs);
+    const rhs = try this.compileExpressionRef(assign_index.rhs);
+    const index_int = this.doubleToInt(index);
+    var arguments = [_]Value{ array, index_int, rhs };
+    _ = this.callExternal(this.externals.set_index, &arguments);
     return rhs;
 }
 
@@ -1029,23 +1081,31 @@ fn intLiteral(this: *Compiler, value: u64) Value {
     return llvm.LLVMConstInt(this.intType(), value, llvm_false);
 }
 
-fn arrayElementReference(this: *Compiler, array: Value, index: usize) Value {
-    const typ = llvm.LLVMArrayType(this.ptrType(), @intCast(index + 1));
-    var indices = [_]Value{ this.intLiteral(0), this.intLiteral(index) };
+fn arrayElementReference(this: *Compiler, array: Value, index: Value) Value {
+    const typ = llvm.LLVMArrayType(this.ptrType(), 0);
+    var indices = [_]Value{ this.intLiteral(0), index };
     return llvm.LLVMBuildGEP2(this.builder, typ, array, &indices[0], indices.len, "");
 }
 
-fn loadArrayElement(this: *Compiler, array: Value, index: usize, element_type: Type) Value {
+fn fixedArrayElementReference(this: *Compiler, array: Value, index: usize) Value {
+    return this.arrayElementReference(array, this.intLiteral(index));
+}
+
+fn loadArrayElement(this: *Compiler, array: Value, index: Value, element_type: Type) Value {
     const pointer = this.arrayElementReference(array, index);
     return llvm.LLVMBuildLoad2(this.builder, element_type, pointer, "");
 }
 
-fn loadPtrArrayElement(this: *Compiler, array: Value, index: usize) Value {
-    return this.loadArrayElement(array, index, this.ptrType());
+fn loadFixedArrayElement(this: *Compiler, array: Value, index: usize, element_type: Type) Value {
+    return this.loadArrayElement(array, this.intLiteral(index), element_type);
+}
+
+fn loadFixedPtrArrayElement(this: *Compiler, array: Value, index: usize) Value {
+    return this.loadFixedArrayElement(array, index, this.ptrType());
 }
 
 fn loadField(this: *Compiler, object: Value, comptime T: type, comptime field: []const u8, element_type: Type) Value {
-    return this.loadArrayElement(object, layout.fieldIndex(T, field), element_type);
+    return this.loadFixedArrayElement(object, layout.fieldIndex(T, field), element_type);
 }
 
 fn loadPtrField(this: *Compiler, object: Value, comptime T: type, comptime field: []const u8) Value {
@@ -1056,13 +1116,13 @@ fn loadIntField(this: *Compiler, object: Value, comptime T: type, comptime field
     return this.loadField(object, T, field, this.intType());
 }
 
-fn storePtrArrayElement(this: *Compiler, array: Value, index: usize, value: Value) void {
-    const pointer = this.arrayElementReference(array, index);
+fn storeFixedPtrArrayElement(this: *Compiler, array: Value, index: usize, value: Value) void {
+    const pointer = this.fixedArrayElementReference(array, index);
     _ = llvm.LLVMBuildStore(this.builder, value, pointer);
 }
 
 fn storeField(this: *Compiler, object: Value, comptime T: type, comptime field: []const u8, value: Value) void {
-    this.storePtrArrayElement(object, layout.fieldIndex(T, field), value);
+    this.storeFixedPtrArrayElement(object, layout.fieldIndex(T, field), value);
 }
 
 fn castTo(this: *Compiler, value: Value, typ: Type) Value {

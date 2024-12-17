@@ -102,6 +102,7 @@ pub const Statement = union(enum) {
 };
 
 pub const Expression = union(enum) {
+    arr_from_dyn: Cast,
     bool_eq_dyn_dyn: Binary,
     bool_ne_dyn_dyn: Binary,
     bool_lt_num_num: Binary,
@@ -118,8 +119,10 @@ pub const Expression = union(enum) {
     dyn_or_dyn_dyn: Binary,
     dyn_call_closure_dyn: Call,
     dyn_dot_obj: Dot,
+    dyn_index_arr_num: Binary,
     dyn_assign_symbol_dyn: AssignSymbol,
     dyn_assign_dot_obj_dyn: AssignDot,
+    dyn_assign_index_arr_num_dyn: AssignIndex,
     dyn_nil_literal: void,
     dyn_from_bool: Unary,
     dyn_from_closure: Unary,
@@ -185,6 +188,11 @@ pub const AssignSymbol = struct {
 
 pub const AssignDot = struct {
     lhs: Dot,
+    rhs: ExpressionRef,
+};
+
+pub const AssignIndex = struct {
+    lhs: Binary,
     rhs: ExpressionRef,
 };
 

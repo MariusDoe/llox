@@ -216,6 +216,8 @@ const single_character_lookup = block: {
     lookup['='] = .op_assign;
     lookup['('] = .paren_open;
     lookup[')'] = .paren_close;
+    lookup['['] = .bracket_open;
+    lookup[']'] = .bracket_close;
     lookup['{'] = .brace_open;
     lookup['}'] = .brace_close;
     lookup[','] = .punct_comma;
