@@ -310,7 +310,7 @@ fn buildClosureLiteral(this: *Compiler, llvm_function: Value, closure_type: Type
     var iter = this.mir.symbols.iterate(upvalues);
     while (iter.next()) |upvalue| : (index += 1) {
         const value = this.symbolValue(upvalue.kind.upvalue.original).*;
-        this.storeFixedPtrArrayElement(heap_function, index, value);
+        this.storeFixedArrayElement(heap_function, index, value);
     }
     return heap_function;
 }
@@ -1138,13 +1138,13 @@ fn loadIntField(this: *Compiler, object: Value, comptime T: type, comptime field
     return this.loadField(object, T, field, this.intType());
 }
 
-fn storeFixedPtrArrayElement(this: *Compiler, array: Value, index: usize, value: Value) void {
+fn storeFixedArrayElement(this: *Compiler, array: Value, index: usize, value: Value) void {
     const pointer = this.fixedArrayElementReference(array, index);
     _ = llvm.LLVMBuildStore(this.builder, value, pointer);
 }
 
 fn storeField(this: *Compiler, object: Value, comptime T: type, comptime field: []const u8, value: Value) void {
-    this.storeFixedPtrArrayElement(object, layout.fieldIndex(T, field), value);
+    this.storeFixedArrayElement(object, layout.fieldIndex(T, field), value);
 }
 
 fn castTo(this: *Compiler, value: Value, typ: Type) Value {
