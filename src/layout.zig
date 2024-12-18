@@ -82,10 +82,9 @@ pub const ClosureMetadata = packed struct {
     num_parameters: usize,
 
     comptime {
-        if (@sizeOf(ClosureMetadata) % word_size != 0) {
-            @compileError("ClosureMetadata should only have word-sized fields");
-        }
+        std.debug.assert(@sizeOf(ClosureMetadata) % word_size == 0); // should only have word-sized fields
     }
+
     pub const num_fields = @sizeOf(ClosureMetadata) / word_size;
 };
 

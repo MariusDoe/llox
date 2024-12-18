@@ -701,6 +701,7 @@ fn compileCastToClosure(this: *Compiler, to_closure: MIR.CastToClosure) !Value {
 }
 
 fn isClosure(this: *Compiler, int: Value) Value {
+    comptime std.debug.assert((layout.closure_heap_tag | 1) == layout.class_heap_tag);
     return this.hasTagCustomMask(int, layout.closure_heap_tag, layout.heap_tag_mask & ~@as(usize, 1));
 }
 
