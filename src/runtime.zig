@@ -8,12 +8,6 @@ export fn fail(reason: [*c]const u8) noreturn {
     std.process.exit(1);
 }
 
-export fn assert(condition: bool, reason: [*c]const u8) void {
-    if (!condition) {
-        fail(reason);
-    }
-}
-
 fn printStdout(comptime format: []const u8, args: anytype) void {
     std.io.getStdOut().writer().print(format, args) catch fail("failed to print");
 }

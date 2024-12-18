@@ -30,7 +30,7 @@ const Externals = struct {
     get_property: ExternalFunction = .{},
     set_property: ExternalFunction = .{},
     set_index: ExternalFunction = .{},
-    assert: ExternalFunction = .{},
+    fail: ExternalFunction = .{},
     add_strings: ExternalFunction = .{},
 };
 
@@ -102,7 +102,6 @@ fn declareExternalFunction(this: *Compiler, name: [:0]const u8, return_type: Typ
 fn addExternalFunctions(this: *Compiler) void {
     const i32_type = llvm.LLVMInt32TypeInContext(this.llvm_context);
     const void_type = llvm.LLVMVoidTypeInContext(this.llvm_context);
-    const bool_type = llvm.LLVMInt1TypeInContext(this.llvm_context);
     var double_to_int_parameters = [_]Type{this.doubleType()};
     this.externals.double_to_int = this.declareExternalFunction("llvm.fptoui.sat.i64.f64", this.intType(), &double_to_int_parameters);
     var malloc_parameters = [_]Type{this.intType()};
@@ -119,8 +118,8 @@ fn addExternalFunctions(this: *Compiler) void {
     this.externals.set_property = this.declareExternalFunction("setProperty", void_type, &set_property_parameters);
     var set_index_parameters = [_]Type{ this.ptrType(), this.intType(), this.intType() };
     this.externals.set_index = this.declareExternalFunction("setIndex", void_type, &set_index_parameters);
-    var assert_parameters = [_]Type{ bool_type, this.ptrType() };
-    this.externals.assert = this.declareExternalFunction("assert", void_type, &assert_parameters);
+    var fail_parameters = [_]Type{this.ptrType()};
+    this.externals.fail = this.declareExternalFunction("fail", void_type, &fail_parameters);
     var add_strings_parameters = [_]Type{ this.ptrType(), this.ptrType() };
     this.externals.add_strings = this.declareExternalFunction("addStrings", this.ptrType(), &add_strings_parameters);
 }
@@ -316,13 +315,13 @@ fn buildClosureLiteral(this: *Compiler, llvm_function: Value, closure_type: Type
 }
 
 fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags) !void {
-    const start_block = this.currentBlock();
     const mir_class = this.mir.classes.at(ref);
     const superclass_ref = mir_class.superclass.asNullable();
     const superclass = if (superclass_ref) |superclass_symbol|
         this.checkedCastToClass(this.loadSymbol(superclass_symbol, this.intType()))
     else
         null;
+    const start_block = this.currentBlock();
     const upvalues_offset: usize = if (superclass) |_|
         layout.fieldIndex(layout.ClassWithSuper, "first_upvalue")
     else
@@ -748,20 +747,22 @@ fn compileAdd(this: *Compiler, add: MIR.Binary) !Value {
     const rhs = try this.compileExpressionRef(add.rhs);
     const start_block = this.currentBlock();
     const join_block = this.newBlock();
-    const number_block = this.newBlock();
+    const number_start_block = this.newBlock();
     this.assertIsNumber(rhs);
     const number_sum = this.addNumbers(lhs, rhs);
+    const number_end_block = this.currentBlock();
     _ = llvm.LLVMBuildBr(this.builder, join_block);
-    const string_block = this.newBlock();
+    const string_start_block = this.newBlock();
     this.assert(this.isString(rhs), "needs to be a number or a string\n");
     this.assertIsString(rhs);
     const string_sum = this.addStrings(lhs, rhs);
+    const string_end_block = this.currentBlock();
     _ = llvm.LLVMBuildBr(this.builder, join_block);
     this.appendTo(start_block);
     const lhs_is_number = this.isNumber(lhs);
-    _ = llvm.LLVMBuildCondBr(this.builder, lhs_is_number, number_block, string_block);
+    _ = llvm.LLVMBuildCondBr(this.builder, lhs_is_number, number_start_block, string_start_block);
     this.appendTo(join_block);
-    return this.buildPhi(number_block, number_sum, string_block, string_sum);
+    return this.buildPhi(number_end_block, number_sum, string_end_block, string_sum);
 }
 
 fn isString(this: *Compiler, int: Value) Value {
@@ -796,13 +797,14 @@ fn compileShortCircuiting(
     const should_short_circuit = check(this, lhs);
     const lhs_block = this.currentBlock();
     const join_block = this.newBlock();
-    const rhs_block = this.newBlock();
+    const rhs_start_block = this.newBlock();
     const rhs = try this.compileExpressionRef(binary.rhs);
+    const rhs_end_block = this.currentBlock();
     _ = llvm.LLVMBuildBr(this.builder, join_block);
     this.appendTo(lhs_block);
-    _ = llvm.LLVMBuildCondBr(this.builder, should_short_circuit, join_block, rhs_block);
+    _ = llvm.LLVMBuildCondBr(this.builder, should_short_circuit, join_block, rhs_start_block);
     this.appendTo(join_block);
-    return this.buildPhi(lhs_block, lhs, rhs_block, rhs);
+    return this.buildPhi(lhs_block, lhs, rhs_end_block, rhs);
 }
 
 fn compileAnd(this: *Compiler, binary: MIR.Binary) !Value {
@@ -858,17 +860,18 @@ fn compileLength(this: *Compiler, length: MIR.Length) !Value {
     const len_double = llvm.LLVMBuildUIToFP(this.builder, len, this.doubleType(), "");
     const len_dyn = this.castToInt(len_double);
     _ = llvm.LLVMBuildBr(this.builder, join_block);
-    const object_block = this.newBlock();
+    const object_start_block = this.newBlock();
     this.assert(this.isObject(lhs), "must be an array or an object");
     const object = this.castToAddress(lhs);
     var arguments = [_]Value{ object, this.intLiteral(MIR.Tree.length_property.id) };
     const property = this.callExternal(this.externals.get_property, &arguments);
+    const object_end_block = this.currentBlock();
     _ = llvm.LLVMBuildBr(this.builder, join_block);
     this.appendTo(start_block);
     const is_array = this.isArray(lhs);
-    _ = llvm.LLVMBuildCondBr(this.builder, is_array, array_block, object_block);
+    _ = llvm.LLVMBuildCondBr(this.builder, is_array, array_block, object_start_block);
     this.appendTo(join_block);
-    return this.buildPhi(array_block, len_dyn, object_block, property);
+    return this.buildPhi(array_block, len_dyn, object_end_block, property);
 }
 
 fn doubleToInt(this: *Compiler, double: Value) Value {
@@ -1029,9 +1032,16 @@ fn compileString(this: *Compiler, string: MIR.String) !Value {
 }
 
 fn assert(this: *Compiler, check: Value, reason: [:0]const u8) void {
+    const start_block = this.currentBlock();
+    const success_block = this.newBlock();
+    const failure_block = this.newBlock();
     const string = llvm.LLVMBuildGlobalStringPtr(this.builder, reason, "");
-    var arguments = [_]Value{ check, string };
-    _ = this.callExternal(this.externals.assert, &arguments);
+    var arguments = [_]Value{string};
+    _ = this.callExternal(this.externals.fail, &arguments);
+    _ = llvm.LLVMBuildUnreachable(this.builder);
+    this.appendTo(start_block);
+    _ = llvm.LLVMBuildCondBr(this.builder, check, success_block, failure_block);
+    this.appendTo(success_block);
 }
 
 fn hasTagCustomMask(this: *Compiler, int: Value, expected_tag: usize, tag_mask: usize) Value {
