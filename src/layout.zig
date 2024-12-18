@@ -18,14 +18,23 @@ pub const string_heap_tag = heap_tag | string_tag;
 pub const heap_tag_mask = object_heap_tag | array_heap_tag | closure_heap_tag | class_heap_tag | string_heap_tag;
 pub const address_mask = ~@as(usize, heap_tag_mask);
 
+pub fn isNumber(value: Dyn) bool {
+    return value <= heap_tag;
+}
+
 pub const word_size = @sizeOf(usize);
 
+fn bytesToWords(comptime num_bytes: usize) usize {
+    comptime std.debug.assert(num_bytes % word_size == 0);
+    return num_bytes / word_size;
+}
+
 pub fn fieldIndex(comptime T: type, comptime name: []const u8) usize {
-    const offset = @offsetOf(T, name);
-    if (offset % word_size != 0) {
-        @compileError("field is not aligned to word size");
-    }
-    return offset / word_size;
+    return bytesToWords(@offsetOf(T, name));
+}
+
+pub fn numFields(comptime T: type) usize {
+    return bytesToWords(@sizeOf(T));
 }
 
 pub const Dyn = usize;
@@ -55,15 +64,49 @@ pub const String = packed struct {
     const LenType = usize;
     pub const len_field_size = @sizeOf(LenType);
 
+    pub fn sizeForLen(len: usize) usize {
+        return len_field_size + len + 1;
+    }
+
+    pub fn init(len: usize, allocator: std.mem.Allocator) !*String {
+        const alloc = try allocator.alignedAlloc(u8, len_field_size, sizeForLen(len));
+        alloc[alloc.len - 1] = 0;
+        const this: *String = @ptrCast(@alignCast(alloc));
+        this.len = len;
+        return this;
+    }
+
+    pub fn deinit(this: *String, allocator: std.mem.Allocator) void {
+        allocator.free(this.allocation());
+    }
+
+    pub fn from(string: []const u8, allocator: std.mem.Allocator) !*String {
+        const this = try init(string.len, allocator);
+        @memcpy(this.data(), string);
+        return this;
+    }
+
     pub fn data(this: *String) []u8 {
         const array: [*]String = @ptrCast(this);
         const unbounded_data: [*]u8 = @ptrCast(array[1..]);
         return unbounded_data[0..this.len];
     }
+
+    pub fn allocation(this: *String) []align(word_size) u8 {
+        return @as([*]align(word_size) u8, @ptrCast(this))[0..this.allocationSize()];
+    }
+
+    pub fn allocationSize(this: *String) usize {
+        return sizeForLen(this.len);
+    }
 };
 
 pub const ClosureHeader = packed struct {
     code: *const fn (closure: *ClosureHeader, ...) callconv(.C) Dyn,
+
+    pub fn metadata(this: *ClosureHeader) *ClosureMetadata {
+        return @ptrFromInt(@intFromPtr(this.code) - @sizeOf(ClosureMetadata));
+    }
 };
 
 pub const MethodClosure = packed struct {
@@ -78,20 +121,23 @@ pub const FunctionClosure = packed struct {
 };
 
 pub const ClosureMetadata = packed struct {
-    name: [*c]const u8,
+    name: *String,
     num_parameters: usize,
 
     comptime {
         std.debug.assert(@sizeOf(ClosureMetadata) % word_size == 0); // should only have word-sized fields
     }
+};
 
-    pub const num_fields = @sizeOf(ClosureMetadata) / word_size;
+pub const ClassNames = packed struct {
+    class_name: *String,
+    instance_name: *String,
 };
 
 pub const ClassHeader = packed struct {
     header: ClosureHeader,
     constructor_class: *ClassHeader,
-    name: [*c]const u8,
+    names: *ClassNames,
     vtable: *const fn (class: *ClassHeader, object: *Object, property: usize) callconv(.C) ?*ClosureHeader,
 };
 

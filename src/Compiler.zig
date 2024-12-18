@@ -68,6 +68,7 @@ pub fn init(mir: MIR.Tree, object_file_path: [:0]const u8, allocator: std.mem.Al
         .empty_constructor = null,
     };
     this.addExternalFunctions();
+    try this.addExternalConstants();
     return this;
 }
 
@@ -112,6 +113,12 @@ fn addExternalFunctions(this: *Compiler) void {
     this.externals.set_index = this.declareExternalFunction("setIndex", void_type, &[_]Type{ this.ptrType(), this.intType(), this.intType() });
     this.externals.fail = this.declareExternalFunction("fail", void_type, &[_]Type{this.ptrType()});
     this.externals.add_strings = this.declareExternalFunction("addStrings", this.ptrType(), &[_]Type{ this.ptrType(), this.ptrType() });
+}
+
+fn addExternalConstants(this: *Compiler) !void {
+    try this.exportStringLiteral("nil_literal_string", "nil");
+    try this.exportStringLiteral("true_literal_string", "true");
+    try this.exportStringLiteral("false_literal_string", "false");
 }
 
 fn getDefaultTargetMachine(this: *Compiler) !llvm.LLVMTargetMachineRef {
@@ -246,7 +253,7 @@ fn compileFunction(
 }
 
 fn setPrefixData(this: *Compiler, function: Value, name: Value, num_parameters: usize) void {
-    var values: [layout.ClosureMetadata.num_fields]Value = undefined;
+    var values: [layout.numFields(layout.ClosureMetadata)]Value = undefined;
     values[layout.fieldIndex(layout.ClosureMetadata, "name")] = name;
     values[layout.fieldIndex(layout.ClosureMetadata, "num_parameters")] = this.intLiteral(num_parameters);
     const prefix = llvm.LLVMConstStructInContext(this.llvm_context, &values[0], values.len, llvm_false);
@@ -339,13 +346,29 @@ fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol: MIR.SymbolRef
         this.nullLiteral();
     this.storeField(class, layout.ClassHeader, "constructor_class", constructor_class);
     this.storeField(class, layout.ClassHeader, "vtable", vtable);
-    const name = try this.buildStringPtrFromSpan(mir_class.name);
-    this.storeField(class, layout.ClassHeader, "name", name);
+    const names = try this.classNames(mir_class.name);
+    this.storeField(class, layout.ClassHeader, "names", names);
     if (superclass) |value| {
         this.storeField(class, layout.ClassWithSuper, "superclass", value);
     }
     const dyn = this.fromAddress(class, layout.class_heap_tag);
     this.defineSymbol(symbol, flags, dyn);
+}
+
+fn classNames(this: *Compiler, name: Span) !Value {
+    const class_name = this.mir.source.getSpan(name);
+    const class_name_literal = try this.stringLiteral(class_name);
+    const instance_suffix = " instance";
+    var instance_name = try std.ArrayList(u8).initCapacity(this.allocator, class_name.len + instance_suffix.len);
+    defer instance_name.deinit();
+    try instance_name.appendSlice(class_name);
+    try instance_name.appendSlice(instance_suffix);
+    const instance_name_literal = try this.stringLiteral(instance_name.items);
+    var class_names: [layout.numFields(layout.ClassNames)]Value = undefined;
+    class_names[layout.fieldIndex(layout.ClassNames, "class_name")] = class_name_literal;
+    class_names[layout.fieldIndex(layout.ClassNames, "instance_name")] = instance_name_literal;
+    const array = llvm.LLVMConstArray2(this.ptrType(), &class_names[0], class_names.len);
+    return this.addConstant(array);
 }
 
 fn compileDeclareMethodClass(this: *Compiler, method_class: MIR.MethodClass, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags) void {
@@ -358,11 +381,12 @@ fn compileDeclareBuiltin(this: *Compiler, builtin: MIR.Builtin, symbol: MIR.Symb
     const start_block = this.currentBlock();
     const name, const parameters = switch (builtin) {
         .clock => .{ "clock", &[_]Type{} },
+        .toString => .{ "toString", &[_]Type{this.intType()} },
     };
     const external_function = this.declareExternalFunction(name, this.intType(), parameters);
     const function = try this.newFunction("", this.intType(), 1, parameters.len);
-    const name_ptr = llvm.LLVMBuildGlobalStringPtr(this.builder, name, "");
-    this.setPrefixData(function, name_ptr, parameters.len);
+    const name_literal = try this.stringLiteral(name);
+    this.setPrefixData(function, name_literal, parameters.len);
     var arguments = try std.ArrayList(Value).initCapacity(this.allocator, parameters.len);
     for (0..parameters.len) |index| {
         const argument = this.getCurrentFunctionParameter(index + layout.function_parameters_start_index);
@@ -581,6 +605,7 @@ fn compileExpression(this: *Compiler, expression: MIR.Expression) anyerror!Value
         .dyn_assign_dot_obj_dyn => |assign_dot| try this.compileAssignDot(assign_dot),
         .dyn_assign_index_arr_num_dyn => |assign_index| try this.compileAssignIndex(assign_index),
         .dyn_nil_literal => this.compileNil(),
+        .dyn_from_arr => |unary| try this.compileFromArray(unary),
         .dyn_from_bool => |unary| try this.compileFromBool(unary),
         .dyn_from_closure => |unary| try this.compileFromClosure(unary),
         .dyn_from_obj => |unary| try this.compileFromObject(unary),
@@ -1021,21 +1046,34 @@ fn compileThis(this: *Compiler, context_member: MIR.ContextMember) Value {
 
 fn compileString(this: *Compiler, string: MIR.String) !Value {
     const value = string.get(this.mir.source.content);
-    const len_field_size = layout.String.len_field_size;
-    const struct_memory = try this.allocator.alignedAlloc(u8, len_field_size, len_field_size + value.len + 1);
-    defer this.allocator.free(struct_memory);
-    const len: *usize = @ptrCast(@alignCast(struct_memory));
-    len.* = value.len;
-    @memcpy(struct_memory[len_field_size..][0..value.len], value);
-    struct_memory[struct_memory.len - 1] = 0;
-    const array = llvm.LLVMConstStringInContext(this.llvm_context, struct_memory.ptr, @intCast(struct_memory.len), llvm_true);
-    const global = llvm.LLVMAddGlobal(this.module, llvm.LLVMTypeOf(array), "");
+    return this.stringLiteral(value);
+}
+
+fn stringLiteral(this: *Compiler, data: []const u8) !Value {
+    const string = try layout.String.from(data, this.allocator);
+    defer string.deinit(this.allocator);
+    const array = llvm.LLVMConstStringInContext(this.llvm_context, @ptrCast(string), @intCast(string.allocationSize()), llvm_true);
+    return this.addConstant(array);
+}
+
+fn addConstant(this: *Compiler, value: Value) Value {
+    const global = llvm.LLVMAddGlobal(this.module, llvm.LLVMTypeOf(value), "");
     llvm.LLVMSetLinkage(global, llvm.LLVMPrivateLinkage);
     llvm.LLVMSetUnnamedAddr(global, llvm_true);
     llvm.LLVMSetGlobalConstant(global, llvm_true);
-    llvm.LLVMSetInitializer(global, array);
-    llvm.LLVMSetAlignment(global, 8);
+    llvm.LLVMSetInitializer(global, value);
+    llvm.LLVMSetAlignment(global, layout.word_size);
     return global;
+}
+
+fn exportGlobal(global: Value, name: [*c]const u8) void {
+    llvm.LLVMSetValueName(global, name);
+    llvm.LLVMSetLinkage(global, llvm.LLVMExternalLinkage);
+}
+
+fn exportStringLiteral(this: *Compiler, name: [*c]const u8, data: []const u8) !void {
+    const global = try this.stringLiteral(data);
+    exportGlobal(global, name);
 }
 
 fn assert(this: *Compiler, check: Value, reason: [:0]const u8) void {

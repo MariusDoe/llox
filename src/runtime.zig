@@ -18,50 +18,76 @@ fn printStdout(comptime format: []const u8, args: anytype) void {
     std.io.getStdOut().writer().print(format, args) catch fail("failed to print");
 }
 
-fn printDouble(value: f64) void {
-    printStdout("{d}\n", .{value});
+fn objectToString(object: *layout.Object) *layout.String {
+    return object.class.names.instance_name;
 }
 
-fn printLiteral(comptime literal: []const u8) void {
-    printStdout("{s}\n", .{literal});
+fn stringToString(string: *layout.String) *layout.String {
+    return string;
 }
 
-fn printObject(object: *layout.Object) void {
-    printStdout("{s} instance\n", .{object.class.name});
+fn closureToString(closure: *layout.ClosureHeader) *layout.String {
+    return closure.metadata().name;
 }
 
-fn printString(string: *layout.String) void {
-    printStdout("{s}\n", .{string.data()});
+fn classToString(class: *layout.ClassHeader) *layout.String {
+    return class.names.class_name;
 }
 
-fn printClosure(closure: *layout.ClosureHeader) void {
-    const metadata: *const layout.ClosureMetadata = @ptrFromInt(@intFromPtr(closure.code) - @sizeOf(layout.ClosureMetadata));
-    printStdout("{s}\n", .{metadata.name});
-}
+extern const nil_literal_string: *layout.String;
+extern const true_literal_string: *layout.String;
+extern const false_literal_string: *layout.String;
 
-fn printClass(class: *layout.ClassHeader) void {
-    printStdout("{s}\n", .{class.name});
-}
-
-export fn print(value: layout.Dyn) void {
-    if (value <= layout.heap_tag) {
-        return printDouble(@bitCast(value));
-    }
+fn nonNumberToString(value: layout.Dyn) *layout.String {
     switch (value) {
-        layout.nil_encoding => return printLiteral("nil"),
-        layout.true_encoding => return printLiteral("true"),
-        layout.false_encoding => return printLiteral("false"),
+        layout.nil_encoding => return nil_literal_string,
+        layout.true_encoding => return true_literal_string,
+        layout.false_encoding => return false_literal_string,
         else => {},
     }
     const tag = value & layout.heap_tag_mask;
     const address = value & layout.address_mask;
-    switch (tag) {
-        layout.object_heap_tag => printObject(@ptrFromInt(address)),
-        layout.string_heap_tag => printString(@ptrFromInt(address)),
-        layout.closure_heap_tag => printClosure(@ptrFromInt(address)),
-        layout.class_heap_tag => printClass(@ptrFromInt(address)),
+    return switch (tag) {
+        layout.object_heap_tag => objectToString(@ptrFromInt(address)),
+        layout.string_heap_tag => stringToString(@ptrFromInt(address)),
+        layout.closure_heap_tag => closureToString(@ptrFromInt(address)),
+        layout.class_heap_tag => classToString(@ptrFromInt(address)),
         else => unreachable,
+    };
+}
+
+fn printNumber(value: f64) void {
+    printStdout("{d}\n", .{value});
+}
+
+fn printNonNumber(value: layout.Dyn) void {
+    printStdout("{s}\n", .{nonNumberToString(value).data()});
+}
+
+export fn print(value: layout.Dyn) void {
+    if (layout.isNumber(value)) {
+        printNumber(@bitCast(value));
+    } else {
+        printNonNumber(value);
     }
+}
+
+fn numberToString(value: f64) *layout.String {
+    const format_float = std.fmt.format_float;
+    var buffer: [format_float.bufferSize(.decimal, f64)]u8 = undefined;
+    const used = format_float.formatFloat(&buffer, value, .{
+        .mode = .decimal,
+        .precision = null,
+    }) catch fail("failed to format a number");
+    return layout.String.from(used, allocator) catch fail("failed to allocate memory while converting a number to a string\n");
+}
+
+export fn toString(value: layout.Dyn) layout.Dyn {
+    const string = if (layout.isNumber(value))
+        numberToString(@bitCast(value))
+    else
+        nonNumberToString(value);
+    return @intFromPtr(string) | layout.string_heap_tag;
 }
 
 export fn allocateObject(class: *layout.ClassHeader) *layout.Object {
@@ -104,14 +130,8 @@ export fn setIndex(array: *layout.Array, index: usize, value: layout.Dyn) void {
 
 export fn addStrings(lhs: *layout.String, rhs: *layout.String) *layout.String {
     const new_len = lhs.len + rhs.len;
-    const len_field_size = layout.String.len_field_size;
-    const new_size = len_field_size + new_len + 1;
-    const allocation = allocator.alignedAlloc(u8, len_field_size, new_size) catch fail("failed to allocate memory while adding two strings\n");
-    const sum: *layout.String = @ptrCast(@alignCast(allocation));
-    sum.len = new_len;
-    const data = sum.data();
-    @memcpy(data[0..lhs.len], lhs.data());
-    @memcpy(data[lhs.len..][0..rhs.len], rhs.data());
-    allocation[allocation.len - 1] = 0;
+    const sum = layout.String.init(new_len, allocator) catch fail("failed to allocate memory while adding two strings\n");
+    @memcpy(sum.data()[0..lhs.len], lhs.data());
+    @memcpy(sum.data()[lhs.len..][0..rhs.len], rhs.data());
     return @ptrCast(sum);
 }
