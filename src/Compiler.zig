@@ -92,8 +92,8 @@ pub fn compile(this: *Compiler) !void {
     ));
 }
 
-fn declareExternalFunction(this: *Compiler, name: [:0]const u8, return_type: Type, parameters: []Type) ExternalFunction {
-    const typ = llvm.LLVMFunctionType(return_type, parameters.ptr, @intCast(parameters.len), llvm_false);
+fn declareExternalFunction(this: *Compiler, name: [:0]const u8, return_type: Type, parameters: []const Type) ExternalFunction {
+    const typ = functionType(return_type, parameters);
     const function = llvm.LLVMAddFunction(this.module, name, typ);
     llvm.LLVMSetFunctionCallConv(function, llvm.LLVMCCallConv);
     return .{ .function = function, .typ = typ };
@@ -102,26 +102,16 @@ fn declareExternalFunction(this: *Compiler, name: [:0]const u8, return_type: Typ
 fn addExternalFunctions(this: *Compiler) void {
     const i32_type = llvm.LLVMInt32TypeInContext(this.llvm_context);
     const void_type = llvm.LLVMVoidTypeInContext(this.llvm_context);
-    var double_to_int_parameters = [_]Type{this.doubleType()};
-    this.externals.double_to_int = this.declareExternalFunction("llvm.fptoui.sat.i64.f64", this.intType(), &double_to_int_parameters);
-    var malloc_parameters = [_]Type{this.intType()};
-    this.externals.malloc = this.declareExternalFunction("malloc", this.ptrType(), &malloc_parameters);
-    var exit_parameters = [_]Type{i32_type};
-    this.externals.exit = this.declareExternalFunction("exit", void_type, &exit_parameters);
-    var print_parameters = [_]Type{this.intType()};
-    this.externals.print = this.declareExternalFunction("print", void_type, &print_parameters);
-    var allocate_object_parameters = [_]Type{this.ptrType()};
-    this.externals.allocate_object = this.declareExternalFunction("allocateObject", this.ptrType(), &allocate_object_parameters);
-    var get_property_parameters = [_]Type{ this.ptrType(), this.intType() };
-    this.externals.get_property = this.declareExternalFunction("getProperty", this.intType(), &get_property_parameters);
-    var set_property_parameters = [_]Type{ this.ptrType(), this.intType(), this.intType() };
-    this.externals.set_property = this.declareExternalFunction("setProperty", void_type, &set_property_parameters);
-    var set_index_parameters = [_]Type{ this.ptrType(), this.intType(), this.intType() };
-    this.externals.set_index = this.declareExternalFunction("setIndex", void_type, &set_index_parameters);
-    var fail_parameters = [_]Type{this.ptrType()};
-    this.externals.fail = this.declareExternalFunction("fail", void_type, &fail_parameters);
-    var add_strings_parameters = [_]Type{ this.ptrType(), this.ptrType() };
-    this.externals.add_strings = this.declareExternalFunction("addStrings", this.ptrType(), &add_strings_parameters);
+    this.externals.double_to_int = this.declareExternalFunction("llvm.fptoui.sat.i64.f64", this.intType(), &[_]Type{this.doubleType()});
+    this.externals.malloc = this.declareExternalFunction("malloc", this.ptrType(), &[_]Type{this.intType()});
+    this.externals.exit = this.declareExternalFunction("exit", void_type, &[_]Type{i32_type});
+    this.externals.print = this.declareExternalFunction("print", void_type, &[_]Type{this.intType()});
+    this.externals.allocate_object = this.declareExternalFunction("allocateObject", this.ptrType(), &[_]Type{this.ptrType()});
+    this.externals.get_property = this.declareExternalFunction("getProperty", this.intType(), &[_]Type{ this.ptrType(), this.intType() });
+    this.externals.set_property = this.declareExternalFunction("setProperty", void_type, &[_]Type{ this.ptrType(), this.intType(), this.intType() });
+    this.externals.set_index = this.declareExternalFunction("setIndex", void_type, &[_]Type{ this.ptrType(), this.intType(), this.intType() });
+    this.externals.fail = this.declareExternalFunction("fail", void_type, &[_]Type{this.ptrType()});
+    this.externals.add_strings = this.declareExternalFunction("addStrings", this.ptrType(), &[_]Type{ this.ptrType(), this.ptrType() });
 }
 
 fn getDefaultTargetMachine(this: *Compiler) !llvm.LLVMTargetMachineRef {
@@ -150,13 +140,12 @@ fn compileProgram(this: *Compiler) !void {
 
 fn callExit(this: *Compiler, code: usize) void {
     const int_type = llvm.LLVMInt32TypeInContext(this.llvm_context);
-    var arguments = [_]Value{llvm.LLVMConstInt(int_type, code, llvm_false)};
-    _ = this.callExternal(this.externals.exit, &arguments);
+    _ = this.callExternal(this.externals.exit, &[_]Value{llvm.LLVMConstInt(int_type, code, llvm_false)});
 }
 
 fn addMainFunction(this: *Compiler) void {
     const int_type = llvm.LLVMInt32TypeInContext(this.llvm_context);
-    const function_type = llvm.LLVMFunctionType(int_type, null, 0, llvm_false);
+    const function_type = functionType(int_type, &.{});
     const function = llvm.LLVMAddFunction(this.module, "main", function_type);
     _ = this.appendBlock(function);
 }
@@ -367,10 +356,10 @@ fn compileDeclareMethodClass(this: *Compiler, method_class: MIR.MethodClass, sym
 
 fn compileDeclareBuiltin(this: *Compiler, builtin: MIR.Builtin, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags) !void {
     const start_block = this.currentBlock();
-    const name, var parameters = switch (builtin) {
-        .clock => .{ "clock", [_]Type{} },
+    const name, const parameters = switch (builtin) {
+        .clock => .{ "clock", &[_]Type{} },
     };
-    const external_function = this.declareExternalFunction(name, this.intType(), &parameters);
+    const external_function = this.declareExternalFunction(name, this.intType(), parameters);
     const function = try this.newFunction("", this.intType(), 1, parameters.len);
     const name_ptr = llvm.LLVMBuildGlobalStringPtr(this.builder, name, "");
     this.setPrefixData(function, name_ptr, parameters.len);
@@ -448,13 +437,13 @@ fn compileConstructor(this: *Compiler, method: MIR.Method, init_function: Value)
     for (0..num_parameters) |_| {
         try parameter_types.append(this.intType());
     }
-    const init_type = llvm.LLVMFunctionType(this.intType(), parameter_types.items.ptr, @intCast(parameter_types.items.len), llvm_false);
+    const init_type = functionType(this.intType(), parameter_types.items);
     var arguments = try std.ArrayList(Value).initCapacity(this.allocator, 1 + num_parameters);
     try arguments.append(init_closure);
     for (0..num_parameters) |index| {
         try arguments.append(this.getCurrentFunctionParameter(1 + index));
     }
-    _ = llvm.LLVMBuildCall2(this.builder, init_type, init_function, arguments.items.ptr, @intCast(arguments.items.len), "");
+    _ = this.buildCall(init_type, init_function, arguments.items);
     const dyn = this.fromAddress(object, layout.object_heap_tag);
     _ = llvm.LLVMBuildRet(this.builder, dyn);
     return function;
@@ -473,8 +462,7 @@ fn emptyConstructor(this: *Compiler) !Value {
 }
 
 fn allocateObject(this: *Compiler, class: Value) Value {
-    var arguments = [_]Value{class};
-    return this.callExternal(this.externals.allocate_object, &arguments);
+    return this.callExternal(this.externals.allocate_object, &[_]Value{class});
 }
 
 fn compileVtable(this: *Compiler, has_superclass: bool, methods: std.ArrayList(CompiledMethod)) !Value {
@@ -560,8 +548,7 @@ fn compileReturn(this: *Compiler, value: MIR.Unary) !void {
 
 fn compilePrint(this: *Compiler, value: MIR.Unary) !void {
     const rhs = try this.compileExpressionRef(value.rhs);
-    var arguments = [_]Value{rhs};
-    _ = this.callExternal(this.externals.print, &arguments);
+    _ = this.callExternal(this.externals.print, &[_]Value{rhs});
 }
 
 fn compileExpressionRef(this: *Compiler, ref: MIR.ExpressionRef) !Value {
@@ -726,10 +713,8 @@ fn compileSuper(this: *Compiler, super: MIR.Super) !Value {
 
 fn callVtable(this: *Compiler, class: Value, this_object: Value, property: Value) Value {
     const vtable = this.loadPtrField(class, layout.ClassHeader, "vtable");
-    var parameters = [_]Type{ this.ptrType(), this.ptrType(), this.intType() };
-    const typ = llvm.LLVMFunctionType(this.ptrType(), &parameters[0], parameters.len, llvm_false);
-    var arguments = [_]Value{ class, this_object, property };
-    return llvm.LLVMBuildCall2(this.builder, typ, vtable, &arguments[0], arguments.len, "");
+    const typ = functionType(this.ptrType(), &[_]Type{ this.ptrType(), this.ptrType(), this.intType() });
+    return this.buildCall(typ, vtable, &[_]Value{ class, this_object, property });
 }
 
 fn compileCastToClosure(this: *Compiler, to_closure: MIR.CastToClosure) !Value {
@@ -808,8 +793,7 @@ fn addNumbers(this: *Compiler, lhs: Value, rhs: Value) Value {
 fn addStrings(this: *Compiler, lhs: Value, rhs: Value) Value {
     const lhs_string = this.castToAddress(lhs);
     const rhs_string = this.castToAddress(rhs);
-    var arguments = [_]Value{ lhs_string, rhs_string };
-    const sum = this.callExternal(this.externals.add_strings, &arguments);
+    const sum = this.callExternal(this.externals.add_strings, &[_]Value{ lhs_string, rhs_string });
     return this.fromAddress(sum, layout.string_heap_tag);
 }
 
@@ -854,14 +838,13 @@ fn compileCall(this: *Compiler, call_closure: MIR.Call) !Value {
         try parameters.append(this.intType());
     }
     const function = this.loadPtrField(lhs, layout.ClosureHeader, "code");
-    const function_type = llvm.LLVMFunctionType(this.intType(), parameters.items.ptr, @intCast(parameters.items.len), llvm_false);
-    return llvm.LLVMBuildCall2(this.builder, function_type, function, arguments.items.ptr, @intCast(arguments.items.len), "");
+    const function_type = functionType(this.intType(), parameters.items);
+    return this.buildCall(function_type, function, arguments.items);
 }
 
 fn compileDot(this: *Compiler, dot: MIR.Dot) !Value {
     const lhs = try this.compileExpressionRef(dot.lhs);
-    var arguments = [_]Value{ lhs, this.intLiteral(dot.rhs.id) };
-    return this.callExternal(this.externals.get_property, &arguments);
+    return this.callExternal(this.externals.get_property, &[_]Value{ lhs, this.intLiteral(dot.rhs.id) });
 }
 
 fn compileIndex(this: *Compiler, index: MIR.Binary) !Value {
@@ -888,8 +871,7 @@ fn compileLength(this: *Compiler, length: MIR.Length) !Value {
     const object_start_block = this.newBlock();
     this.assert(this.isObject(lhs), "must be an array or an object");
     const object = this.castToAddress(lhs);
-    var arguments = [_]Value{ object, this.intLiteral(MIR.Tree.length_property.id) };
-    const property = this.callExternal(this.externals.get_property, &arguments);
+    const property = this.callExternal(this.externals.get_property, &[_]Value{ object, this.intLiteral(MIR.Tree.length_property.id) });
     const object_end_block = this.currentBlock();
     _ = llvm.LLVMBuildBr(this.builder, join_block);
     this.appendTo(start_block);
@@ -900,8 +882,7 @@ fn compileLength(this: *Compiler, length: MIR.Length) !Value {
 }
 
 fn doubleToInt(this: *Compiler, double: Value) Value {
-    var arguments = [_]Value{double};
-    return this.callExternal(this.externals.double_to_int, &arguments);
+    return this.callExternal(this.externals.double_to_int, &[_]Value{double});
 }
 
 fn compileAssignSymbol(this: *Compiler, assign_symbol: MIR.AssignSymbol) !Value {
@@ -914,8 +895,7 @@ fn compileAssignSymbol(this: *Compiler, assign_symbol: MIR.AssignSymbol) !Value 
 fn compileAssignDot(this: *Compiler, assign_dot: MIR.AssignDot) !Value {
     const lhs = try this.compileExpressionRef(assign_dot.lhs.lhs);
     const rhs = try this.compileExpressionRef(assign_dot.rhs);
-    var arguments = [_]Value{ lhs, this.intLiteral(assign_dot.lhs.rhs.id), rhs };
-    _ = this.callExternal(this.externals.set_property, &arguments);
+    _ = this.callExternal(this.externals.set_property, &[_]Value{ lhs, this.intLiteral(assign_dot.lhs.rhs.id), rhs });
     return rhs;
 }
 
@@ -924,8 +904,7 @@ fn compileAssignIndex(this: *Compiler, assign_index: MIR.AssignIndex) !Value {
     const index = try this.compileExpressionRef(assign_index.lhs.rhs);
     const rhs = try this.compileExpressionRef(assign_index.rhs);
     const index_int = this.doubleToInt(index);
-    var arguments = [_]Value{ array, index_int, rhs };
-    _ = this.callExternal(this.externals.set_index, &arguments);
+    _ = this.callExternal(this.externals.set_index, &[_]Value{ array, index_int, rhs });
     return rhs;
 }
 
@@ -1064,8 +1043,7 @@ fn assert(this: *Compiler, check: Value, reason: [:0]const u8) void {
     const success_block = this.newBlock();
     const failure_block = this.newBlock();
     const string = llvm.LLVMBuildGlobalStringPtr(this.builder, reason, "");
-    var arguments = [_]Value{string};
-    _ = this.callExternal(this.externals.fail, &arguments);
+    _ = this.callExternal(this.externals.fail, &[_]Value{string});
     _ = llvm.LLVMBuildUnreachable(this.builder);
     this.appendTo(start_block);
     _ = llvm.LLVMBuildCondBr(this.builder, check, success_block, failure_block);
@@ -1109,10 +1087,14 @@ fn newFunction(this: *Compiler, name: [:0]const u8, return_type: Type, num_point
     for (0..num_int_parameters) |_| {
         try parameters.append(this.intType());
     }
-    const typ = llvm.LLVMFunctionType(return_type, parameters.items.ptr, @intCast(parameters.items.len), llvm_false);
+    const typ = functionType(return_type, parameters.items);
     const function = llvm.LLVMAddFunction(this.module, name, typ);
     _ = this.appendBlock(function);
     return function;
+}
+
+fn functionType(return_type: Type, parameters: []const Type) Type {
+    return llvm.LLVMFunctionType(return_type, @constCast(parameters.ptr), @intCast(parameters.len), llvm_false);
 }
 
 fn appendTo(this: *Compiler, block: Block) void {
@@ -1125,18 +1107,20 @@ fn isBlockTerminated(this: *Compiler) bool {
     return llvm.LLVMIsATerminatorInst(instruction) != null;
 }
 
-fn callExternal(this: *Compiler, external: ExternalFunction, arguments: []Value) Value {
-    return llvm.LLVMBuildCall2(this.builder, external.typ, external.function, arguments.ptr, @intCast(arguments.len), "");
+fn callExternal(this: *Compiler, external: ExternalFunction, arguments: []const Value) Value {
+    return this.buildCall(external.typ, external.function, arguments);
+}
+
+fn buildCall(this: *Compiler, typ: Type, function: Value, arguments: []const Value) Value {
+    return llvm.LLVMBuildCall2(this.builder, typ, function, @constCast(arguments.ptr), @intCast(arguments.len), "");
 }
 
 fn allocate(this: *Compiler, num_bytes: usize) Value {
-    var arguments = [_]Value{this.intLiteral(num_bytes)};
-    return this.callExternal(this.externals.malloc, &arguments);
+    return this.callExternal(this.externals.malloc, &[_]Value{this.intLiteral(num_bytes)});
 }
 
 fn allocateType(this: *Compiler, comptime T: type) Value {
-    var arguments = [_]Value{this.intLiteral(@sizeOf(T))};
-    return this.callExternal(this.externals.malloc, &arguments);
+    return this.callExternal(this.externals.malloc, &[_]Value{this.intLiteral(@sizeOf(T))});
 }
 
 fn allocateArray(this: *Compiler, num_elements: usize) Value {
@@ -1176,8 +1160,8 @@ fn nullLiteral(this: *Compiler) Value {
 
 fn arrayElementReference(this: *Compiler, array: Value, index: Value) Value {
     const typ = llvm.LLVMArrayType(this.ptrType(), 0);
-    var indices = [_]Value{ this.intLiteral(0), index };
-    return llvm.LLVMBuildGEP2(this.builder, typ, array, &indices[0], indices.len, "");
+    const indices = [_]Value{ this.intLiteral(0), index };
+    return llvm.LLVMBuildGEP2(this.builder, typ, array, @constCast(&indices[0]), indices.len, "");
 }
 
 fn fixedArrayElementReference(this: *Compiler, array: Value, index: usize) Value {
@@ -1220,9 +1204,9 @@ fn storeField(this: *Compiler, object: Value, comptime T: type, comptime field: 
 
 fn buildPhi(this: *Compiler, block_a: Block, value_a: Value, block_b: Block, value_b: Value) Value {
     const phi = llvm.LLVMBuildPhi(this.builder, this.intType(), "");
-    var incoming_values = [_]Value{ value_a, value_b };
-    var incoming_blocks = [_]Block{ block_a, block_b };
-    llvm.LLVMAddIncoming(phi, &incoming_values[0], &incoming_blocks[0], incoming_blocks.len);
+    const incoming_values = [_]Value{ value_a, value_b };
+    const incoming_blocks = [_]Block{ block_a, block_b };
+    llvm.LLVMAddIncoming(phi, @constCast(&incoming_values[0]), @constCast(&incoming_blocks[0]), incoming_blocks.len);
     return phi;
 }
 
