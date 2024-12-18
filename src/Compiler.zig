@@ -187,9 +187,9 @@ fn compileDeclareSymbol(this: *Compiler, ref: MIR.SymbolRef) !void {
         .variable => |_| this.compileDeclareVariable(ref, symbol.flags),
         .function => |function| try this.compileDeclareFunction(function, ref, symbol.flags),
         .class => |class| try this.compileDeclareClass(class, ref, symbol.flags),
+        .method_class => |method_class| this.compileDeclareMethodClass(method_class, ref, symbol.flags),
         .upvalue => unreachable,
         .context => unreachable,
-        .method_class => unreachable,
     }
 }
 
@@ -354,6 +354,12 @@ fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol: MIR.SymbolRef
     }
     const dyn = this.fromAddress(class, layout.class_heap_tag);
     this.defineSymbol(symbol, flags, dyn);
+}
+
+fn compileDeclareMethodClass(this: *Compiler, method_class: MIR.MethodClass, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags) void {
+    const method_context = this.loadSymbol(method_class.context, this.ptrType());
+    const class = this.loadPtrField(method_context, layout.MethodClosure, "class");
+    this.defineSymbol(symbol, flags, this.fromAddress(class, layout.class_heap_tag));
 }
 
 fn isClass(this: *Compiler, int: Value) Value {

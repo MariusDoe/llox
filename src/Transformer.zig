@@ -170,6 +170,7 @@ fn transformFunctionOrMethod(this: *Transformer, function: AST.Function, contain
         .flags = MIR.SymbolFlags.initOne(.read_only),
     });
     const optional_context = context.asOptional();
+    try this.pushNewStatementsList();
     if (this.mir.classes.get(containing_class)) |class| {
         const symbols = &scope.symbols;
         try symbols.put("this", optional_context);
@@ -177,15 +178,13 @@ fn transformFunctionOrMethod(this: *Transformer, function: AST.Function, contain
             MIR.SymbolRef.Optional.initNull()
         else
             optional_context);
-        const method_class = try this.mir.symbols.add(.{
+        _ = try this.addAndDeclareSymbol(class.name, .{
             .kind = .{ .method_class = .{ .context = context } },
             .flags = MIR.SymbolFlags.initEmpty(),
-        });
-        try this.bindIdentifier(class.name, method_class.asOptional());
+        }, class.name);
     } else {
         try this.bindIdentifier(function.name, optional_context);
     }
-    try this.pushNewStatementsList();
     var parameters_iter = this.ast.parameters.iterate(function.parameters);
     var parameters = this.mir.symbols.newListBuilder();
     while (parameters_iter.next()) |parameter| {
