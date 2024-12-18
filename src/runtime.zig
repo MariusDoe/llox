@@ -8,6 +8,12 @@ export fn fail(reason: [*c]const u8) noreturn {
     std.process.exit(1);
 }
 
+export fn clock() layout.Dyn {
+    const nano = std.time.nanoTimestamp();
+    const seconds = @as(f64, @floatFromInt(nano)) / std.time.ns_per_s;
+    return @bitCast(seconds);
+}
+
 fn printStdout(comptime format: []const u8, args: anytype) void {
     std.io.getStdOut().writer().print(format, args) catch fail("failed to print");
 }

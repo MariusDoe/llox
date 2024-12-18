@@ -187,6 +187,7 @@ fn compileDeclareSymbol(this: *Compiler, ref: MIR.SymbolRef) !void {
         .function => |function| try this.compileDeclareFunction(function, ref, symbol.flags),
         .class => |class| try this.compileDeclareClass(class, ref, symbol.flags),
         .method_class => |method_class| this.compileDeclareMethodClass(method_class, ref, symbol.flags),
+        .builtin => |builtin| try this.compileDeclareBuiltin(builtin, ref, symbol.flags),
         .upvalue => unreachable,
         .context => unreachable,
     }
@@ -247,15 +248,15 @@ fn compileFunction(
     const num_ptr_parameters = layout.function_parameters_start_index;
     const num_int_parameters = this.mir.symbols.listLen(mir_function.parameters);
     const llvm_function = try this.newFunction("", this.intType(), num_ptr_parameters, num_int_parameters);
-    try this.setPrefixData(llvm_function, mir_function.name, num_int_parameters);
+    const name = try this.buildStringPtrFromSpan(mir_function.name);
+    this.setPrefixData(llvm_function, name, num_int_parameters);
     this.declareParameters(mir_function);
     declareFunctionOrMethodUpvalues(this, upvalues, upvalues_offset);
     try this.compileStatements(mir_function.body);
     return llvm_function;
 }
 
-fn setPrefixData(this: *Compiler, function: Value, name_span: Span, num_parameters: usize) !void {
-    const name = try this.buildStringPtrFromSpan(name_span);
+fn setPrefixData(this: *Compiler, function: Value, name: Value, num_parameters: usize) void {
     var values: [layout.ClosureMetadata.num_fields]Value = undefined;
     values[layout.fieldIndex(layout.ClosureMetadata, "name")] = name;
     values[layout.fieldIndex(layout.ClosureMetadata, "num_parameters")] = this.intLiteral(num_parameters);
@@ -364,6 +365,30 @@ fn compileDeclareMethodClass(this: *Compiler, method_class: MIR.MethodClass, sym
     this.defineSymbol(symbol, flags, this.fromAddress(class, layout.class_heap_tag));
 }
 
+fn compileDeclareBuiltin(this: *Compiler, builtin: MIR.Builtin, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags) !void {
+    const start_block = this.currentBlock();
+    const name, var parameters = switch (builtin) {
+        .clock => .{ "clock", [_]Type{} },
+    };
+    const external_function = this.declareExternalFunction(name, this.intType(), &parameters);
+    const function = try this.newFunction("", this.intType(), 1, parameters.len);
+    const name_ptr = llvm.LLVMBuildGlobalStringPtr(this.builder, name, "");
+    this.setPrefixData(function, name_ptr, parameters.len);
+    var arguments = try std.ArrayList(Value).initCapacity(this.allocator, parameters.len);
+    for (0..parameters.len) |index| {
+        const argument = this.getCurrentFunctionParameter(index + layout.function_parameters_start_index);
+        try arguments.append(argument);
+    }
+    const return_value = this.callExternal(external_function, arguments.items);
+    _ = llvm.LLVMBuildRet(this.builder, return_value);
+    this.appendTo(start_block);
+    const upvalues = MIR.Tree.Symbols.ListStart.initEmpty();
+    const upvalues_offset = 0;
+    const closure_type = this.closureType(upvalues, upvalues_offset);
+    const closure = this.buildClosureLiteral(function, closure_type, upvalues, upvalues_offset);
+    this.defineSymbol(symbol, flags, this.fromAddress(closure, layout.closure_heap_tag));
+}
+
 fn isClass(this: *Compiler, int: Value) Value {
     return this.hasTag(int, layout.class_heap_tag);
 }
@@ -413,7 +438,7 @@ fn compileConstructor(this: *Compiler, method: MIR.Method, init_function: Value)
     const parameters = this.mir.functions.at(method.function).parameters;
     const num_parameters = this.mir.symbols.listLen(parameters);
     const function = try this.newFunction("", this.intType(), 1, num_parameters);
-    try this.setPrefixData(function, Span.initNull(), num_parameters);
+    this.setPrefixData(function, this.nullLiteral(), num_parameters);
     const subclass = this.getCurrentFunctionParameter(0);
     const class = this.loadPtrField(subclass, layout.ClassHeader, "constructor_class");
     const object = this.allocateObject(subclass);
@@ -439,7 +464,7 @@ fn emptyConstructor(this: *Compiler) !Value {
     if (this.empty_constructor != null) return this.empty_constructor;
     const num_parameters = 0;
     this.empty_constructor = try this.newFunction("", this.intType(), 1, num_parameters);
-    try this.setPrefixData(this.empty_constructor, Span.initNull(), num_parameters);
+    this.setPrefixData(this.empty_constructor, this.nullLiteral(), num_parameters);
     const subclass = this.getCurrentFunctionParameter(0);
     const object = this.allocateObject(subclass);
     const dyn = this.fromAddress(object, layout.object_heap_tag);

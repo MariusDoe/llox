@@ -71,6 +71,7 @@ pub const SymbolKind = union(enum) {
     upvalue: Upvalue,
     context: void,
     method_class: MethodClass,
+    builtin: Builtin,
 };
 
 pub const Variable = struct {
@@ -83,6 +84,10 @@ pub const Upvalue = struct {
 
 pub const MethodClass = struct {
     context: SymbolRef,
+};
+
+pub const Builtin = enum {
+    clock,
 };
 
 pub const SymbolFlag = enum {

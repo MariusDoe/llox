@@ -68,7 +68,14 @@ const StatementsList = MIR.Tree.Statements.ListStart;
 fn transformProgram(this: *Transformer) !void {
     try this.pushScope();
     defer this.popScope();
-    this.mir.program = try this.transformStatements(this.ast.program);
+    try this.pushNewStatementsList();
+    try this.declareBuiltins();
+    try this.transformStatementsIntoCurrentList(this.ast.program);
+    this.mir.program = try this.popStatementsList(false);
+}
+
+fn declareBuiltins(this: *Transformer) !void {
+    try this.declareBuiltin("clock", .clock);
 }
 
 fn fail(this: Transformer, span: Span, comptime format: []const u8, args: anytype) !noreturn {
@@ -720,6 +727,16 @@ fn addAndDeclareSymbol(this: *Transformer, identifier: Span, symbol: MIR.Symbol,
     return ref;
 }
 
+fn declareBuiltin(this: *Transformer, name: []const u8, builtin: MIR.Builtin) !void {
+    const symbol = try this.addSymbol(.{
+        .kind = .{ .builtin = builtin },
+        .flags = MIR.SymbolFlags.initEmpty(),
+    });
+    try this.addStatement(.{ .decl_symbol = symbol }, Span.initNull());
+    const symbols = &this.currentScope().symbols;
+    try symbols.put(name, symbol.asOptional());
+}
+
 fn bindIdentifier(this: *Transformer, span: Span, symbol: MIR.SymbolRef.Optional) !void {
     try this.bindName(this.ast.source.getSpan(span), span, symbol);
 }
@@ -741,6 +758,7 @@ fn ensureNoShadowing(this: Transformer, symbols: Scope.Symbols, name: []const u8
         .upvalue => return,
         .context => return,
         .method_class => return,
+        .builtin => return,
     };
     try this.ast.source.printMessage(span, "cannot shadow an existing declaration in the same scope", .{});
     try this.ast.source.fail(firstDeclaration, "hint: the first declaration was here", .{});
