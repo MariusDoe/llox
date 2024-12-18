@@ -565,6 +565,7 @@ fn compileExpression(this: *Compiler, expression: MIR.Expression) anyerror!Value
         .dyn_call_closure_dyn => |call| try this.compileCall(call),
         .dyn_dot_obj => |dot| try this.compileDot(dot),
         .dyn_index_arr_num => |binary| try this.compileIndex(binary),
+        .dyn_length_dyn => |length| try this.compileLength(length),
         .dyn_assign_symbol_dyn => |assign_symbol| try this.compileAssignSymbol(assign_symbol),
         .dyn_assign_dot_obj_dyn => |assign_dot| try this.compileAssignDot(assign_dot),
         .dyn_assign_index_arr_num_dyn => |assign_index| try this.compileAssignIndex(assign_index),
@@ -845,6 +846,29 @@ fn compileIndex(this: *Compiler, index: MIR.Binary) !Value {
     this.assert(in_bounds, "index out of bounds");
     const elements = this.loadPtrField(lhs, layout.Array, "elements");
     return this.loadArrayElement(elements, rhs_int, this.intType());
+}
+
+fn compileLength(this: *Compiler, length: MIR.Length) !Value {
+    const lhs = try this.compileExpressionRef(length.lhs);
+    const start_block = this.currentBlock();
+    const join_block = this.newBlock();
+    const array_block = this.newBlock();
+    const array = this.castToAddress(lhs);
+    const len = this.loadIntField(array, layout.Array, "len");
+    const len_double = llvm.LLVMBuildUIToFP(this.builder, len, this.doubleType(), "");
+    const len_dyn = this.castToInt(len_double);
+    _ = llvm.LLVMBuildBr(this.builder, join_block);
+    const object_block = this.newBlock();
+    this.assert(this.isObject(lhs), "must be an array or an object");
+    const object = this.castToAddress(lhs);
+    var arguments = [_]Value{ object, this.intLiteral(MIR.Tree.length_property.id) };
+    const property = this.callExternal(this.externals.get_property, &arguments);
+    _ = llvm.LLVMBuildBr(this.builder, join_block);
+    this.appendTo(start_block);
+    const is_array = this.isArray(lhs);
+    _ = llvm.LLVMBuildCondBr(this.builder, is_array, array_block, object_block);
+    this.appendTo(join_block);
+    return this.buildPhi(array_block, len_dyn, object_block, property);
 }
 
 fn doubleToInt(this: *Compiler, double: Value) Value {

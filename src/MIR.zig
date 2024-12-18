@@ -28,6 +28,7 @@ pub const Tree = struct {
     program: Statements.ListStart,
 
     pub const init_property = Property{ .id = 0 };
+    pub const length_property = Property{ .id = 1 };
 
     pub fn init(source: *const Source, allocator: std.mem.Allocator) Tree {
         return .{
@@ -121,6 +122,7 @@ pub const Expression = union(enum) {
     dyn_call_closure_dyn: Call,
     dyn_dot_obj: Dot,
     dyn_index_arr_num: Binary,
+    dyn_length_dyn: Length,
     dyn_assign_symbol_dyn: AssignSymbol,
     dyn_assign_dot_obj_dyn: AssignDot,
     dyn_assign_index_arr_num_dyn: AssignIndex,
@@ -184,6 +186,10 @@ pub const CastToClosure = struct {
 pub const Dot = struct {
     lhs: ExpressionRef,
     rhs: Property,
+};
+
+pub const Length = struct {
+    lhs: ExpressionRef,
 };
 
 pub const AssignSymbol = struct {

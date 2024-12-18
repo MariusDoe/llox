@@ -47,6 +47,7 @@ pub fn transform(ast: AST.Tree, allocator: std.mem.Allocator) !MIR.Tree {
 fn init(ast: AST.Tree, allocator: std.mem.Allocator) !Transformer {
     var properties = Properties.init(allocator);
     try properties.put("init", MIR.Tree.init_property);
+    try properties.put("length", MIR.Tree.length_property);
     return .{
         .ast = ast,
         .mir = MIR.Tree.init(ast.source, allocator),
@@ -585,8 +586,14 @@ fn transformCall(this: *Transformer, call: AST.Call) !MIR.Expression {
 }
 
 fn transformDot(this: *Transformer, dot: AST.Dot) !MIR.Expression {
-    const lhs = try this.transformAndAddObjExpressionRef(dot.lhs);
     const rhs = try this.lookupProperty(dot.rhs);
+    if (std.meta.eql(rhs, MIR.Tree.length_property)) {
+        const lhs = try this.transformAndAddDynExpressionRef(dot.lhs);
+        return .{ .dyn_length_dyn = .{
+            .lhs = lhs,
+        } };
+    }
+    const lhs = try this.transformAndAddObjExpressionRef(dot.lhs);
     return .{ .dyn_dot_obj = .{
         .lhs = lhs,
         .rhs = rhs,
