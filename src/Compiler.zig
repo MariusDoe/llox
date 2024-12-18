@@ -264,7 +264,7 @@ fn setPrefixData(this: *Compiler, function: Value, name_span: Span, num_paramete
 }
 
 fn buildStringPtrFromSpan(this: *Compiler, span: Span) !Value {
-    if (span.isNull()) return llvm.LLVMConstNull(this.ptrType());
+    if (span.isNull()) return this.nullLiteral();
     const string = this.mir.source.getSpan(span);
     const c_string = try this.allocator.dupeZ(u8, string);
     defer this.allocator.free(c_string);
@@ -344,7 +344,7 @@ fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol: MIR.SymbolRef
     else if (superclass) |value|
         this.loadPtrField(value, layout.ClassHeader, "constructor_class")
     else
-        llvm.LLVMConstNull(this.ptrType());
+        this.nullLiteral();
     this.storeField(class, layout.ClassHeader, "constructor_class", constructor_class);
     this.storeField(class, layout.ClassHeader, "vtable", vtable);
     const name = try this.buildStringPtrFromSpan(mir_class.name);
@@ -464,7 +464,7 @@ fn compileVtable(this: *Compiler, has_superclass: bool, methods: std.ArrayList(C
         const closure = this.callVtable(superclass, this_parameter, property_parameter);
         _ = llvm.LLVMBuildRet(this.builder, closure);
     } else {
-        _ = llvm.LLVMBuildRet(this.builder, llvm.LLVMConstNull(this.ptrType()));
+        _ = llvm.LLVMBuildRet(this.builder, this.nullLiteral());
     }
     this.appendTo(start_block);
     const function_pointer = llvm.LLVMBuildAlloca(this.builder, this.ptrType(), "");
@@ -1085,6 +1085,10 @@ fn isNumber(this: *Compiler, int: Value) Value {
 
 fn intLiteral(this: *Compiler, value: u64) Value {
     return llvm.LLVMConstInt(this.intType(), value, llvm_false);
+}
+
+fn nullLiteral(this: *Compiler) Value {
+    return llvm.LLVMConstNull(this.ptrType());
 }
 
 fn arrayElementReference(this: *Compiler, array: Value, index: Value) Value {
