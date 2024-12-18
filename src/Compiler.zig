@@ -339,6 +339,8 @@ fn compileDeclareClass(this: *Compiler, ref: MIR.ClassRef, symbol: MIR.SymbolRef
         this.loadPtrField(value, layout.ClosureHeader, "code")
     else
         try this.emptyConstructor();
+    // emptyConstructor might change the current block
+    this.appendTo(start_block);
     const class = this.buildClosureLiteral(constructor, closure_type, mir_class.upvalues, upvalues_offset);
     const constructor_class = if (own_constructor) |_|
         class
