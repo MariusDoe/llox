@@ -379,11 +379,11 @@ fn transformDynExpression(this: *Transformer, expression: AST.Expression) anyerr
         .expr_call => |call| this.transformCall(call),
         .expr_dot => |dot| this.transformDot(dot),
         .expr_index => |binary| this.transformIndex(binary),
-        .leaf_boolean => |boolean| transformBoolean(boolean),
+        .leaf_boolean => |boolean| this.transformBoolean(boolean),
         .leaf_nil => transformNil(),
         .leaf_this => this.transformThis(expression.span),
-        .leaf_number => |number| transformNumber(number),
-        .leaf_string => |string| transformString(string),
+        .leaf_number => |number| this.transformNumber(number),
+        .leaf_string => |string| this.transformString(string),
         .leaf_identifier => this.transformIdentifier(expression.span),
         .leaf_super => |super| this.transformSuper(super, expression.span),
         .leaf_array => |array| this.transformArray(array),
@@ -616,8 +616,8 @@ fn transformIndex(this: *Transformer, index: AST.Binary) !MIR.Expression {
     } };
 }
 
-fn transformBoolean(boolean: AST.Boolean) !MIR.Expression {
-    return .{ .bool_literal = boolean };
+fn transformBoolean(this: *Transformer, boolean: AST.Boolean) !MIR.Expression {
+    return this.boolToDyn(.{ .bool_literal = boolean });
 }
 
 fn transformNil() MIR.Expression {
@@ -631,12 +631,12 @@ fn transformThis(this: *Transformer, span: Span) !MIR.Expression {
     } });
 }
 
-fn transformNumber(number: AST.Number) !MIR.Expression {
-    return .{ .num_literal = number };
+fn transformNumber(this: *Transformer, number: AST.Number) !MIR.Expression {
+    return this.numToDyn(.{ .num_literal = number });
 }
 
-fn transformString(string: AST.String) !MIR.Expression {
-    return .{ .str_literal = string };
+fn transformString(this: *Transformer, string: AST.String) !MIR.Expression {
+    return this.strToDyn(.{ .str_literal = string });
 }
 
 fn transformIdentifier(this: *Transformer, identifier: Span) !MIR.Expression {
@@ -659,8 +659,15 @@ fn transformArray(this: *Transformer, array: AST.Array) !MIR.Expression {
     while (iterator.next()) |element| {
         _ = try elements.append(try this.transformDynExpression(element.*));
     }
-    return .{ .arr_literal = .{
+    return this.arrToDyn(.{ .arr_literal = .{
         .elements = elements.start,
+    } });
+}
+
+fn arrToDyn(this: *Transformer, expression: MIR.Expression) !MIR.Expression {
+    const rhs = try this.addExpression(expression);
+    return .{ .dyn_from_arr = .{
+        .rhs = rhs,
     } };
 }
 

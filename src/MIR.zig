@@ -132,6 +132,7 @@ pub const Expression = union(enum) {
     dyn_assign_dot_obj_dyn: AssignDot,
     dyn_assign_index_arr_num_dyn: AssignIndex,
     dyn_nil_literal: void,
+    dyn_from_arr: Unary,
     dyn_from_bool: Unary,
     dyn_from_closure: Unary,
     dyn_from_obj: Unary,

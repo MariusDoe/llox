@@ -642,7 +642,7 @@ fn compileArray(this: *Compiler, mir_array: MIR.Array) !Value {
         const value = try this.compileExpression(element.*);
         this.storeFixedArrayElement(elements, index, value);
     }
-    return this.fromAddress(array, layout.array_heap_tag);
+    return array;
 }
 
 fn compileDynComparison(
@@ -705,7 +705,7 @@ fn compileNot(this: *Compiler, not: MIR.Unary) !Value {
 }
 
 fn compileBool(this: *Compiler, boolean: MIR.Boolean) Value {
-    return this.castToInt(this.intLiteral(if (boolean.value) layout.true_encoding else layout.false_encoding));
+    return llvm.LLVMConstInt(this.boolType(), @intFromBool(boolean.value), llvm_false);
 }
 
 fn compileIsTruthy(this: *Compiler, is_truthy: MIR.Unary) !Value {
@@ -933,6 +933,10 @@ fn compileNil(this: *Compiler) Value {
     return this.intLiteral(layout.nil_encoding);
 }
 
+fn compileFromArray(this: *Compiler, from_array: MIR.Unary) !Value {
+    return try this.compileFromAddress(from_array, layout.array_heap_tag);
+}
+
 fn compileFromBool(this: *Compiler, from_bool: MIR.Unary) !Value {
     const rhs = try this.compileExpressionRef(from_bool.rhs);
     const int = llvm.LLVMBuildZExt(this.builder, rhs, this.intType(), "");
@@ -989,8 +993,7 @@ fn compileDiv(this: *Compiler, div: MIR.Binary) !Value {
 }
 
 fn compileNumber(this: *Compiler, value: MIR.Number) Value {
-    const literal = llvm.LLVMConstReal(this.doubleType(), value.value);
-    return this.castToInt(literal);
+    return llvm.LLVMConstReal(this.doubleType(), value.value);
 }
 
 fn compileCastToNumber(this: *Compiler, to_number: MIR.Cast) !Value {
@@ -1053,7 +1056,7 @@ fn compileString(this: *Compiler, string: MIR.String) !Value {
     llvm.LLVMSetGlobalConstant(global, llvm_true);
     llvm.LLVMSetInitializer(global, array);
     llvm.LLVMSetAlignment(global, 8);
-    return this.fromAddress(global, layout.string_heap_tag);
+    return global;
 }
 
 fn assert(this: *Compiler, check: Value, reason: [:0]const u8) void {
@@ -1251,6 +1254,10 @@ fn doubleType(this: *Compiler) Type {
 
 fn intType(this: *Compiler) Type {
     return llvm.LLVMInt64TypeInContext(this.llvm_context);
+}
+
+fn boolType(this: *Compiler) Type {
+    return llvm.LLVMInt1TypeInContext(this.llvm_context);
 }
 
 fn ptrType(this: *Compiler) Type {
