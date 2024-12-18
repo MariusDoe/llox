@@ -378,6 +378,7 @@ fn transformDynExpression(this: *Transformer, expression: AST.Expression) anyerr
         .leaf_string => |string| transformString(string),
         .leaf_identifier => this.transformIdentifier(expression.span),
         .leaf_super => |super| this.transformSuper(super, expression.span),
+        .leaf_array => |array| this.transformArray(array),
     };
 }
 
@@ -636,6 +637,17 @@ fn transformSuper(this: *Transformer, super: AST.Super, span: Span) !MIR.Express
         .method_context = symbol,
         .rhs = property,
     } });
+}
+
+fn transformArray(this: *Transformer, array: AST.Array) !MIR.Expression {
+    var elements = this.mir.expressions.newListBuilder();
+    var iterator = this.ast.expressions.iterate(array.elements);
+    while (iterator.next()) |element| {
+        _ = try elements.append(try this.transformDynExpression(element.*));
+    }
+    return .{ .arr_literal = .{
+        .elements = elements.start,
+    } };
 }
 
 fn boolToDyn(this: *Transformer, expression: MIR.Expression) !MIR.Expression {

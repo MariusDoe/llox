@@ -547,6 +547,7 @@ fn compileExpressionRef(this: *Compiler, ref: MIR.ExpressionRef) !Value {
 fn compileExpression(this: *Compiler, expression: MIR.Expression) anyerror!Value {
     return switch (expression) {
         .arr_from_dyn => |cast| try this.compileCastToArray(cast),
+        .arr_literal => |array| try this.compileArray(array),
         .bool_eq_dyn_dyn => |binary| try this.compileEq(binary),
         .bool_ne_dyn_dyn => |binary| try this.compileNe(binary),
         .bool_lt_num_num => |binary| try this.compileLt(binary),
@@ -601,6 +602,22 @@ fn isArray(this: *Compiler, int: Value) Value {
 
 fn assertIsArray(this: *Compiler, int: Value) void {
     this.assert(this.isArray(int), "needs to be an array\n");
+}
+
+fn compileArray(this: *Compiler, mir_array: MIR.Array) !Value {
+    const array = this.allocateType(layout.Array);
+    const num_elements = this.mir.expressions.listLen(mir_array.elements);
+    const elements = if (num_elements > 0) this.allocateArray(num_elements) else this.nullLiteral();
+    this.storeField(array, layout.Array, "len", this.intLiteral(num_elements));
+    this.storeField(array, layout.Array, "capacity", this.intLiteral(num_elements));
+    this.storeField(array, layout.Array, "elements", elements);
+    var iterator = this.mir.expressions.iterate(mir_array.elements);
+    var index: usize = 0;
+    while (iterator.next()) |element| : (index += 1) {
+        const value = try this.compileExpression(element.*);
+        this.storeFixedArrayElement(elements, index, value);
+    }
+    return this.fromAddress(array, layout.array_heap_tag);
 }
 
 fn compileDynComparison(

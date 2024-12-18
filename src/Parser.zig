@@ -476,16 +476,20 @@ fn parseCallAfter(this: *Parser, current: AST.Expression) !AST.Expression {
     };
 }
 
-const ParsedArguments = struct {
+fn parseArguments(this: *Parser) !ParsedList {
+    return try this.parseList(.paren_open, .paren_close);
+}
+
+const ParsedList = struct {
     list: AST.Tree.Expressions.ListStart,
     span: Span,
 };
 
-fn parseArguments(this: *Parser) !ParsedArguments {
-    const open = try this.expect(.paren_open);
+fn parseList(this: *Parser, open_kind: Token.Kind, close_kind: Token.Kind) !ParsedList {
+    const open = try this.expect(open_kind);
     var span = open.span;
     var list = this.tree.expressions.newListBuilder();
-    if (try this.nextIf(.paren_close)) |close| {
+    if (try this.nextIf(close_kind)) |close| {
         span = Span.join(span, close.span);
         return .{
             .list = list.start,
@@ -493,10 +497,10 @@ fn parseArguments(this: *Parser) !ParsedArguments {
         };
     }
     while (true) {
-        const argument = try this.parseExpression();
-        _ = try list.append(argument);
-        const next = try this.expectOneOf(&.{ .punct_comma, .paren_close });
-        if (next.kind == .paren_close) {
+        const element = try this.parseExpression();
+        _ = try list.append(element);
+        const next = try this.expectOneOf(&.{ .punct_comma, close_kind });
+        if (next.kind == close_kind) {
             span = Span.join(span, next.span);
             break;
         }
@@ -546,6 +550,7 @@ fn parsePrimary(this: *Parser) !AST.Expression {
         .lit_number => return try this.parseNumber(),
         .lit_string => .{ .leaf_string = .{ .span = token.span } },
         .paren_open => return try this.parseParen(),
+        .bracket_open => return try this.parseArray(),
         else => return try this.fail(token.span, "unexpected {s}, expected expression", .{token.kind.name()}),
     };
     try this.skip();
@@ -595,9 +600,9 @@ fn parseNumber(this: *Parser) !AST.Expression {
         index += 1;
     }
     return .{
-        .kind = .{
-            .leaf_number = .{ .value = value },
-        },
+        .kind = .{ .leaf_number = .{
+            .value = value,
+        } },
         .span = span,
     };
 }
@@ -607,6 +612,16 @@ fn parseParen(this: *Parser) !AST.Expression {
     const expression = try this.parseExpression();
     _ = try this.expect(.paren_close);
     return expression;
+}
+
+fn parseArray(this: *Parser) !AST.Expression {
+    const elements = try this.parseList(.bracket_open, .bracket_close);
+    return .{
+        .kind = .{ .leaf_array = .{
+            .elements = elements.list,
+        } },
+        .span = elements.span,
+    };
 }
 
 fn parseIdentifier(this: *Parser) !Span {

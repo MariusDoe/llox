@@ -103,6 +103,7 @@ pub const Statement = union(enum) {
 
 pub const Expression = union(enum) {
     arr_from_dyn: Cast,
+    arr_literal: Array,
     bool_eq_dyn_dyn: Binary,
     bool_ne_dyn_dyn: Binary,
     bool_lt_num_num: Binary,
@@ -139,6 +140,10 @@ pub const Expression = union(enum) {
     obj_from_dyn: Cast,
     obj_this: ContextMember,
     str_literal: String,
+};
+
+pub const Array = struct {
+    elements: Tree.Expressions.ListStart,
 };
 
 pub const If = struct {

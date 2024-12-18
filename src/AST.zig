@@ -260,6 +260,7 @@ pub const ExpressionKind = union(enum) {
     leaf_string: String,
     leaf_identifier: void,
     leaf_super: Super,
+    leaf_array: Array,
 };
 
 pub const Class = struct {
@@ -371,4 +372,8 @@ pub const String = struct {
 
 pub const Super = struct {
     rhs: Span,
+};
+
+pub const Array = struct {
+    elements: Tree.Expressions.ListStart,
 };
