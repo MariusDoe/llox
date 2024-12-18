@@ -196,7 +196,7 @@ fn compileDeclareSymbol(this: *Compiler, ref: MIR.SymbolRef) !void {
 fn createSymbolStorage(this: *Compiler, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags) Value {
     // TODO: add globals and single-write variables (without alloca)
     const value = if (flags.contains(.downvalue))
-        this.allocate(1)
+        this.allocateType(layout.Dyn)
     else
         llvm.LLVMBuildAlloca(this.builder, this.intType(), "");
     this.symbolValue(symbol).* = value;
@@ -303,7 +303,7 @@ fn declareUpvalue(this: *Compiler, closure: Value, upvalue: MIR.SymbolRef, upval
 }
 
 fn buildClosureLiteral(this: *Compiler, llvm_function: Value, closure_type: Type, upvalues: MIR.Tree.Symbols.ListStart, upvalues_offset: usize) Value {
-    const heap_function = this.allocate(llvm.LLVMGetArrayLength(closure_type));
+    const heap_function = this.allocateArray(llvm.LLVMGetArrayLength(closure_type));
     this.storeField(heap_function, layout.ClosureHeader, "code", llvm_function);
     var index: usize = upvalues_offset;
     var iter = this.mir.symbols.iterate(upvalues);
@@ -483,7 +483,7 @@ fn compileVtable(this: *Compiler, has_superclass: bool, methods: std.ArrayList(C
 }
 
 fn buildMethodClosureLiteral(this: *Compiler, function: Value, this_pointer: Value, class_pointer: Value) Value {
-    const closure = this.allocate(3);
+    const closure = this.allocateType(layout.MethodClosure);
     this.storeField(closure, layout.ClosureHeader, "code", function);
     this.storeField(closure, layout.MethodClosure, "this", this_pointer);
     this.storeField(closure, layout.MethodClosure, "class", class_pointer);
@@ -1054,10 +1054,18 @@ fn callExternal(this: *Compiler, external: ExternalFunction, arguments: []Value)
     return llvm.LLVMBuildCall2(this.builder, external.typ, external.function, arguments.ptr, @intCast(arguments.len), "");
 }
 
-fn allocate(this: *Compiler, num_words: usize) Value {
-    const word_size = 8;
-    var arguments = [_]Value{this.intLiteral(num_words * word_size)};
+fn allocate(this: *Compiler, num_bytes: usize) Value {
+    var arguments = [_]Value{this.intLiteral(num_bytes)};
     return this.callExternal(this.externals.malloc, &arguments);
+}
+
+fn allocateType(this: *Compiler, comptime T: type) Value {
+    var arguments = [_]Value{this.intLiteral(@sizeOf(T))};
+    return this.callExternal(this.externals.malloc, &arguments);
+}
+
+fn allocateArray(this: *Compiler, num_elements: usize) Value {
+    return this.allocate(num_elements * @sizeOf(layout.Dyn));
 }
 
 fn symbolValue(this: *Compiler, ref: MIR.SymbolRef) *Value {
