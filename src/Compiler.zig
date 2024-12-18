@@ -760,11 +760,7 @@ fn compileAdd(this: *Compiler, add: MIR.Binary) !Value {
     const lhs_is_number = this.isNumber(lhs);
     _ = llvm.LLVMBuildCondBr(this.builder, lhs_is_number, number_block, string_block);
     this.appendTo(join_block);
-    const phi = llvm.LLVMBuildPhi(this.builder, this.intType(), "");
-    var incoming_values = [_]Value{ number_sum, string_sum };
-    var incoming_blocks = [_]Block{ number_block, string_block };
-    llvm.LLVMAddIncoming(phi, &incoming_values[0], &incoming_blocks[0], incoming_blocks.len);
-    return phi;
+    return this.buildPhi(number_block, number_sum, string_block, string_sum);
 }
 
 fn isString(this: *Compiler, int: Value) Value {
@@ -805,11 +801,7 @@ fn compileShortCircuiting(
     this.appendTo(lhs_block);
     _ = llvm.LLVMBuildCondBr(this.builder, should_short_circuit, join_block, rhs_block);
     this.appendTo(join_block);
-    const phi = llvm.LLVMBuildPhi(this.builder, this.intType(), "");
-    var incoming_values = [_]Value{ lhs, rhs };
-    var incoming_blocks = [_]Block{ lhs_block, rhs_block };
-    llvm.LLVMAddIncoming(phi, &incoming_values[0], &incoming_blocks[0], incoming_blocks.len);
-    return phi;
+    return this.buildPhi(lhs_block, lhs, rhs_block, rhs);
 }
 
 fn compileAnd(this: *Compiler, binary: MIR.Binary) !Value {
@@ -1162,6 +1154,14 @@ fn storeFixedArrayElement(this: *Compiler, array: Value, index: usize, value: Va
 
 fn storeField(this: *Compiler, object: Value, comptime T: type, comptime field: []const u8, value: Value) void {
     this.storeFixedArrayElement(object, layout.fieldIndex(T, field), value);
+}
+
+fn buildPhi(this: *Compiler, block_a: Block, value_a: Value, block_b: Block, value_b: Value) Value {
+    const phi = llvm.LLVMBuildPhi(this.builder, this.intType(), "");
+    var incoming_values = [_]Value{ value_a, value_b };
+    var incoming_blocks = [_]Block{ block_a, block_b };
+    llvm.LLVMAddIncoming(phi, &incoming_values[0], &incoming_blocks[0], incoming_blocks.len);
+    return phi;
 }
 
 fn castTo(this: *Compiler, value: Value, typ: Type) Value {
