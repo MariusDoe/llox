@@ -944,6 +944,7 @@ fn compileFromArray(this: *Compiler, from_array: MIR.Unary) !Value {
 fn compileFromBool(this: *Compiler, from_bool: MIR.Unary) !Value {
     const rhs = try this.compileExpressionRef(from_bool.rhs);
     const int = llvm.LLVMBuildZExt(this.builder, rhs, this.intType(), "");
+    comptime std.debug.assert(layout.false_encoding - 1 == layout.true_encoding);
     return llvm.LLVMBuildSub(this.builder, this.intLiteral(layout.false_encoding), int, "");
 }
 
