@@ -217,7 +217,7 @@ fn compileDeclareFunction(this: *Compiler, ref: MIR.FunctionRef, symbol: MIR.Sym
     const mir_function = this.mir.functions.at(ref);
     const upvalues_offset = layout.fieldIndex(layout.FunctionClosure, "first_upvalue");
     const closure_type = this.closureType(mir_function.upvalues, upvalues_offset);
-    const llvm_function = try this.compileFunction(mir_function.*, upvalues_offset, declareFunctionUpvalues);
+    const llvm_function = try this.compileFunction(mir_function.*, mir_function.upvalues, upvalues_offset, declareFunctionUpvalues);
     this.appendTo(start_block);
     const closure = this.buildClosureLiteral(llvm_function, closure_type, mir_function.upvalues, upvalues_offset);
     const dyn = this.fromAddress(closure, layout.closure_heap_tag);
@@ -237,6 +237,7 @@ fn closureType(this: *Compiler, upvalues: MIR.Tree.Symbols.ListStart, upvalues_o
 fn compileFunction(
     this: *Compiler,
     mir_function: MIR.Function,
+    upvalues: MIR.Tree.Symbols.ListStart,
     upvalues_offset: usize,
     declareFunctionOrMethodUpvalues: fn (
         this: *Compiler,
@@ -249,7 +250,7 @@ fn compileFunction(
     const llvm_function = try this.newFunction("", this.intType(), num_ptr_parameters, num_int_parameters);
     try this.setPrefixData(llvm_function, mir_function.name, num_int_parameters);
     this.declareParameters(mir_function);
-    declareFunctionOrMethodUpvalues(this, mir_function.upvalues, upvalues_offset);
+    declareFunctionOrMethodUpvalues(this, upvalues, upvalues_offset);
     try this.compileStatements(mir_function.body);
     return llvm_function;
 }
@@ -384,14 +385,14 @@ fn compileMethods(this: *Compiler, mir_class: MIR.Class, upvalues_offset: usize,
     var methods = std.ArrayList(CompiledMethod).init(this.allocator);
     var iter = this.mir.methods.iterate(mir_class.methods);
     while (iter.next()) |method| {
-        try methods.append(try this.compileMethod(method.*, upvalues_offset, constructor));
+        try methods.append(try this.compileMethod(method.*, mir_class.upvalues, upvalues_offset, constructor));
     }
     return methods;
 }
 
-fn compileMethod(this: *Compiler, method: MIR.Method, upvalues_offset: usize, constructor: *?Value) !CompiledMethod {
+fn compileMethod(this: *Compiler, method: MIR.Method, upvalues: MIR.Tree.Symbols.ListStart, upvalues_offset: usize, constructor: *?Value) !CompiledMethod {
     const mir_function = this.mir.functions.at(method.function);
-    const llvm_function = try this.compileFunction(mir_function.*, upvalues_offset, declareMethodUpvalues);
+    const llvm_function = try this.compileFunction(mir_function.*, upvalues, upvalues_offset, declareMethodUpvalues);
     if (std.meta.eql(method.name, MIR.Tree.init_property)) {
         constructor.* = try this.compileConstructor(method, llvm_function);
     }
