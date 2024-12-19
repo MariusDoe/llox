@@ -34,15 +34,15 @@ fn classToString(class: *layout.ClassHeader) *layout.String {
     return class.names.class_name;
 }
 
-extern const nil_literal_string: *layout.String;
-extern const true_literal_string: *layout.String;
-extern const false_literal_string: *layout.String;
+extern var nil_literal_string: layout.String;
+extern var true_literal_string: layout.String;
+extern var false_literal_string: layout.String;
 
 fn nonNumberToString(value: layout.Dyn) *layout.String {
     switch (value) {
-        layout.nil_encoding => return nil_literal_string,
-        layout.true_encoding => return true_literal_string,
-        layout.false_encoding => return false_literal_string,
+        layout.nil_encoding => return &nil_literal_string,
+        layout.true_encoding => return &true_literal_string,
+        layout.false_encoding => return &false_literal_string,
         else => {},
     }
     const tag = value & layout.heap_tag_mask;
