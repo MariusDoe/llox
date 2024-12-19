@@ -139,7 +139,7 @@ fn getDefaultTargetMachine(this: *Compiler) !llvm.LLVMTargetMachineRef {
 }
 
 fn compileProgram(this: *Compiler) !void {
-    this.addMainFunction();
+    try this.addMainFunction();
     try this.compileStatements(this.mir.program);
     this.callExit(0);
     _ = llvm.LLVMBuildRet(this.builder, llvm.LLVMConstInt(llvm.LLVMInt32TypeInContext(this.llvm_context), 0, llvm_false));
@@ -150,11 +150,9 @@ fn callExit(this: *Compiler, code: usize) void {
     _ = this.callExternal(this.externals.exit, &[_]Value{llvm.LLVMConstInt(int_type, code, llvm_false)});
 }
 
-fn addMainFunction(this: *Compiler) void {
+fn addMainFunction(this: *Compiler) !void {
     const int_type = llvm.LLVMInt32TypeInContext(this.llvm_context);
-    const function_type = functionType(int_type, &.{});
-    const function = llvm.LLVMAddFunction(this.module, "main", function_type);
-    _ = this.appendBlock(function);
+    _ = try this.newFunction("main", int_type, 0, 0);
 }
 
 fn compileStatements(this: *Compiler, statements: MIR.StatementsList) !void {
@@ -194,7 +192,7 @@ fn createSymbolStorage(this: *Compiler, symbol: MIR.SymbolRef, flags: MIR.Symbol
     const value = if (flags.contains(.downvalue))
         this.allocateType(layout.Dyn)
     else
-        llvm.LLVMBuildAlloca(this.builder, this.intType(), "");
+        this.alloca(this.intType());
     this.symbolValue(symbol).* = value;
     return value;
 }
@@ -506,7 +504,7 @@ fn compileVtable(this: *Compiler, has_superclass: bool, methods: std.ArrayList(C
         _ = llvm.LLVMBuildRet(this.builder, this.nullLiteral());
     }
     this.appendTo(start_block);
-    const function_pointer = llvm.LLVMBuildAlloca(this.builder, this.ptrType(), "");
+    const function_pointer = this.alloca(this.ptrType());
     const switch_instruction = llvm.LLVMBuildSwitch(this.builder, property_parameter, else_block, @intCast(methods.items.len));
     const success_block = this.newBlock();
     const function = llvm.LLVMBuildLoad2(this.builder, this.ptrType(), function_pointer, "");
@@ -1128,8 +1126,23 @@ fn newFunction(this: *Compiler, name: [:0]const u8, return_type: Type, num_point
     }
     const typ = functionType(return_type, parameters.items);
     const function = llvm.LLVMAddFunction(this.module, name, typ);
-    _ = this.appendBlock(function);
+    const alloca_block = this.appendBlock(function);
+    const start_block = this.newBlock();
+    this.appendTo(alloca_block);
+    _ = llvm.LLVMBuildBr(this.builder, start_block);
+    this.appendTo(start_block);
     return function;
+}
+
+fn alloca(this: *Compiler, typ: Type) Value {
+    const start_block = this.currentBlock();
+    const function = this.currentFunction();
+    const alloca_block = llvm.LLVMGetFirstBasicBlock(function);
+    const terminator = llvm.LLVMGetBasicBlockTerminator(alloca_block);
+    llvm.LLVMPositionBuilderBefore(this.builder, terminator);
+    const address = llvm.LLVMBuildAlloca(this.builder, typ, "");
+    this.appendTo(start_block);
+    return address;
 }
 
 fn functionType(return_type: Type, parameters: []const Type) Type {
