@@ -666,7 +666,7 @@ fn compileDynComparison(
     const lhs = try this.compileExpressionRef(binary.lhs);
     const rhs = try this.compileExpressionRef(binary.rhs);
     const double_lhs = this.castToDouble(lhs);
-    const double_rhs = this.castToDouble(lhs);
+    const double_rhs = this.castToDouble(rhs);
     const double_eq = llvm.LLVMBuildFCmp(this.builder, double_predicate, double_lhs, double_rhs, "");
     const int_lhs = this.castToInt(lhs);
     const int_rhs = this.castToInt(rhs);
