@@ -396,7 +396,7 @@ fn compileDeclareBuiltin(this: *Compiler, builtin: MIR.Builtin, symbol: MIR.Symb
     _ = llvm.LLVMBuildRet(this.builder, return_value);
     this.appendTo(start_block);
     const upvalues = MIR.Tree.Symbols.ListStart.initEmpty();
-    const upvalues_offset = 0;
+    const upvalues_offset = 1;
     const closure_type = this.closureType(upvalues, upvalues_offset);
     const closure = this.buildClosureLiteral(function, closure_type, upvalues, upvalues_offset);
     this.defineSymbol(symbol, flags, this.fromAddress(closure, layout.closure_heap_tag));
