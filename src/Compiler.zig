@@ -23,7 +23,7 @@ empty_constructor: Value,
 
 const Externals = struct {
     double_to_int: ExternalFunction = .{},
-    malloc: ExternalFunction = .{},
+    alloc: ExternalFunction = .{},
     exit: ExternalFunction = .{},
     print: ExternalFunction = .{},
     allocate_object: ExternalFunction = .{},
@@ -104,7 +104,7 @@ fn addExternalFunctions(this: *Compiler) void {
     const i32_type = llvm.LLVMInt32TypeInContext(this.llvm_context);
     const void_type = llvm.LLVMVoidTypeInContext(this.llvm_context);
     this.externals.double_to_int = this.declareExternalFunction("llvm.fptoui.sat.i64.f64", this.intType(), &[_]Type{this.doubleType()});
-    this.externals.malloc = this.declareExternalFunction("malloc", this.ptrType(), &[_]Type{this.intType()});
+    this.externals.alloc = this.declareExternalFunction("alloc", this.ptrType(), &[_]Type{this.intType()});
     this.externals.exit = this.declareExternalFunction("exit", void_type, &[_]Type{i32_type});
     this.externals.print = this.declareExternalFunction("print", void_type, &[_]Type{this.intType()});
     this.externals.allocate_object = this.declareExternalFunction("allocateObject", this.ptrType(), &[_]Type{this.ptrType()});
@@ -1155,11 +1155,11 @@ fn buildCall(this: *Compiler, typ: Type, function: Value, arguments: []const Val
 }
 
 fn allocate(this: *Compiler, num_bytes: usize) Value {
-    return this.callExternal(this.externals.malloc, &[_]Value{this.intLiteral(num_bytes)});
+    return this.callExternal(this.externals.alloc, &[_]Value{this.intLiteral(num_bytes)});
 }
 
 fn allocateType(this: *Compiler, comptime T: type) Value {
-    return this.callExternal(this.externals.malloc, &[_]Value{this.intLiteral(@sizeOf(T))});
+    return this.allocate(@sizeOf(T));
 }
 
 fn allocateArray(this: *Compiler, num_elements: usize) Value {

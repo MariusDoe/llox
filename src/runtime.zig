@@ -110,6 +110,11 @@ export fn setProperty(object: *layout.Object, property: usize, value: layout.Dyn
     object.properties.put(allocator, property, value) catch fail("failed to allocate memory while setting a property\n");
 }
 
+export fn alloc(num_bytes: usize) *opaque {} {
+    const slice = allocator.alignedAlloc(u8, layout.word_size, num_bytes) catch fail("failed to allocate memory");
+    return @ptrCast(slice.ptr);
+}
+
 export fn setIndex(array: *layout.Array, index: usize, value: layout.Dyn) void {
     const needed_len = index + 1;
     const new_len = @max(array.len, needed_len);
