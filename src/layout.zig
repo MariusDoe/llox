@@ -64,25 +64,33 @@ pub const String = packed struct {
     const LenType = usize;
     pub const len_field_size = @sizeOf(LenType);
 
+    pub fn lenForSize(size: usize) usize {
+        return size - len_field_size - 1;
+    }
+
     pub fn sizeForLen(len: usize) usize {
         return len_field_size + len + 1;
     }
 
     pub fn init(len: usize, allocator: std.mem.Allocator) !*String {
-        const alloc = try allocator.alignedAlloc(u8, len_field_size, sizeForLen(len));
-        alloc[alloc.len - 1] = 0;
-        const this: *String = @ptrCast(@alignCast(alloc));
-        this.len = len;
-        return this;
+        const allocation = try allocator.alignedAlloc(u8, len_field_size, sizeForLen(len));
+        return fromAllocation(allocation);
     }
 
     pub fn deinit(this: *String, allocator: std.mem.Allocator) void {
-        allocator.free(this.allocation());
+        allocator.free(this.allocatedSlice());
     }
 
     pub fn from(string: []const u8, allocator: std.mem.Allocator) !*String {
         const this = try init(string.len, allocator);
         @memcpy(this.data(), string);
+        return this;
+    }
+
+    pub fn fromAllocation(allocation: []align(len_field_size) u8) *String {
+        const this: *String = @ptrCast(allocation.ptr);
+        allocation[allocation.len - 1] = 0;
+        this.len = lenForSize(allocation.len);
         return this;
     }
 
@@ -92,11 +100,11 @@ pub const String = packed struct {
         return unbounded_data[0..this.len];
     }
 
-    pub fn allocation(this: *String) []align(word_size) u8 {
-        return @as([*]align(word_size) u8, @ptrCast(this))[0..this.allocationSize()];
+    pub fn allocatedSlice(this: *String) []align(word_size) u8 {
+        return @as([*]align(word_size) u8, @ptrCast(this))[0..this.allocatedSize()];
     }
 
-    pub fn allocationSize(this: *String) usize {
+    pub fn allocatedSize(this: *String) usize {
         return sizeForLen(this.len);
     }
 };

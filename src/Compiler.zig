@@ -1051,7 +1051,7 @@ fn compileString(this: *Compiler, string: MIR.String) !Value {
 fn stringLiteral(this: *Compiler, data: []const u8) !Value {
     const string = try layout.String.from(data, this.allocator);
     defer string.deinit(this.allocator);
-    const array = llvm.LLVMConstStringInContext(this.llvm_context, @ptrCast(string), @intCast(string.allocationSize()), llvm_true);
+    const array = llvm.LLVMConstStringInContext(this.llvm_context, @ptrCast(string), @intCast(string.allocatedSize()), llvm_true);
     return this.addConstant(array);
 }
 

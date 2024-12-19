@@ -14,8 +14,14 @@ export fn clock() layout.Dyn {
     return @bitCast(seconds);
 }
 
-fn printStdout(comptime format: []const u8, args: anytype) void {
-    std.io.getStdOut().writer().print(format, args) catch fail("failed to print");
+fn numberToString(value: f64) !*layout.String {
+    const format_float = std.fmt.format_float;
+    var buffer: [format_float.bufferSize(.decimal, f64)]u8 = undefined;
+    const used = try format_float.formatFloat(&buffer, value, .{
+        .mode = .decimal,
+        .precision = null,
+    });
+    return try layout.String.from(used, allocator);
 }
 
 fn objectToString(object: *layout.Object) *layout.String {
@@ -34,11 +40,24 @@ fn classToString(class: *layout.ClassHeader) *layout.String {
     return class.names.class_name;
 }
 
+fn arrayToString(array: *layout.Array) !*layout.String {
+    var buffer = std.ArrayListAligned(u8, layout.word_size).init(allocator);
+    const writer = buffer.writer();
+    try writer.writeByteNTimes(0, layout.String.len_field_size);
+    try printArray(writer.any(), array);
+    try writer.writeByte(0); // null-terminator
+    const allocation = try buffer.toOwnedSlice();
+    return layout.String.fromAllocation(allocation);
+}
+
 extern var nil_literal_string: layout.String;
 extern var true_literal_string: layout.String;
 extern var false_literal_string: layout.String;
 
-fn nonNumberToString(value: layout.Dyn) *layout.String {
+fn valueToString(value: layout.Dyn) !*layout.String {
+    if (layout.isNumber(value)) {
+        return try numberToString(@bitCast(value));
+    }
     switch (value) {
         layout.nil_encoding => return &nil_literal_string,
         layout.true_encoding => return &true_literal_string,
@@ -52,41 +71,56 @@ fn nonNumberToString(value: layout.Dyn) *layout.String {
         layout.string_heap_tag => stringToString(@ptrFromInt(address)),
         layout.closure_heap_tag => closureToString(@ptrFromInt(address)),
         layout.class_heap_tag => classToString(@ptrFromInt(address)),
+        layout.array_heap_tag => try arrayToString(@ptrFromInt(address)),
         else => unreachable,
     };
 }
 
-fn printNumber(value: f64) void {
-    printStdout("{d}\n", .{value});
+fn printNumber(writer: std.io.AnyWriter, value: f64) !void {
+    try writer.print("{d}", .{value});
 }
 
-fn printNonNumber(value: layout.Dyn) void {
-    printStdout("{s}\n", .{nonNumberToString(value).data()});
+fn printArray(writer: std.io.AnyWriter, array: *layout.Array) !void {
+    try writer.print("[", .{});
+    var first = true;
+    for (array.elements[0..array.len]) |element| {
+        if (first) {
+            first = false;
+        } else {
+            try writer.print(", ", .{});
+        }
+        try printValue(writer, element);
+    }
+    try writer.print("]", .{});
+}
+
+fn printValue(writer: std.io.AnyWriter, value: layout.Dyn) anyerror!void {
+    if (layout.isNumber(value)) {
+        try printNumber(writer, @bitCast(value));
+        return;
+    }
+    const tag = value & layout.heap_tag_mask;
+    const address = value & layout.address_mask;
+    if (tag == layout.array_heap_tag) {
+        try printArray(writer, @ptrFromInt(address));
+        return;
+    }
+    const string = try valueToString(value);
+    try writer.print("{s}", .{string.data()});
+}
+
+fn printStdout(value: layout.Dyn) !void {
+    const writer = std.io.getStdOut().writer();
+    try printValue(writer.any(), value);
+    try writer.print("\n", .{});
 }
 
 export fn print(value: layout.Dyn) void {
-    if (layout.isNumber(value)) {
-        printNumber(@bitCast(value));
-    } else {
-        printNonNumber(value);
-    }
-}
-
-fn numberToString(value: f64) *layout.String {
-    const format_float = std.fmt.format_float;
-    var buffer: [format_float.bufferSize(.decimal, f64)]u8 = undefined;
-    const used = format_float.formatFloat(&buffer, value, .{
-        .mode = .decimal,
-        .precision = null,
-    }) catch fail("failed to format a number");
-    return layout.String.from(used, allocator) catch fail("failed to allocate memory while converting a number to a string\n");
+    printStdout(value) catch fail("failed to print a value");
 }
 
 export fn String(value: layout.Dyn) layout.Dyn {
-    const string = if (layout.isNumber(value))
-        numberToString(@bitCast(value))
-    else
-        nonNumberToString(value);
+    const string = valueToString(value) catch fail("failed to convert a value to a string\n");
     return @intFromPtr(string) | layout.string_heap_tag;
 }
 
