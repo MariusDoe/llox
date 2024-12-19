@@ -381,7 +381,7 @@ fn compileDeclareBuiltin(this: *Compiler, builtin: MIR.Builtin, symbol: MIR.Symb
     const start_block = this.currentBlock();
     const name, const parameters = switch (builtin) {
         .clock => .{ "clock", &[_]Type{} },
-        .toString => .{ "toString", &[_]Type{this.intType()} },
+        .String => .{ "String", &[_]Type{this.intType()} },
     };
     const external_function = this.declareExternalFunction(name, this.intType(), parameters);
     const function = try this.newFunction("", this.intType(), 1, parameters.len);

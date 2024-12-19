@@ -82,7 +82,7 @@ fn numberToString(value: f64) *layout.String {
     return layout.String.from(used, allocator) catch fail("failed to allocate memory while converting a number to a string\n");
 }
 
-export fn toString(value: layout.Dyn) layout.Dyn {
+export fn String(value: layout.Dyn) layout.Dyn {
     const string = if (layout.isNumber(value))
         numberToString(@bitCast(value))
     else

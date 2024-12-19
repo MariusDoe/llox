@@ -88,7 +88,7 @@ pub const MethodClass = struct {
 
 pub const Builtin = enum {
     clock,
-    toString,
+    String,
 };
 
 pub const SymbolFlag = enum {

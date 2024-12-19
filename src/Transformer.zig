@@ -76,7 +76,7 @@ fn transformProgram(this: *Transformer) !void {
 
 fn declareBuiltins(this: *Transformer) !void {
     try this.declareBuiltin("clock", .clock);
-    try this.declareBuiltin("String", .toString);
+    try this.declareBuiltin("String", .String);
 }
 
 fn fail(this: Transformer, span: Span, comptime format: []const u8, args: anytype) !noreturn {
