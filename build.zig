@@ -32,9 +32,9 @@ pub fn build(b: *std.Build) !void {
         .CFLAGS_EXTRA = gc_flags,
         .BUILD_SHARED_LIBS = false,
         .enable_threads = false,
-        .install_headers = false,
     });
     const gc = bdwgc.artifact("gc");
+    const gc_include = gc.getEmittedIncludeTree();
     b.installArtifact(gc);
 
     const runtime = b.addStaticLibrary(.{
@@ -46,6 +46,7 @@ pub fn build(b: *std.Build) !void {
     runtime.bundle_compiler_rt = true;
     b.installArtifact(runtime);
     runtime.linkSystemLibrary2("c", .{ .needed = true });
+    runtime.addSystemIncludePath(gc_include);
 
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());

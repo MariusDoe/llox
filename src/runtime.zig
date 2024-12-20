@@ -1,5 +1,8 @@
 const std = @import("std");
 const layout = @import("layout.zig");
+const gc = @cImport({
+    @cInclude("gc.h");
+});
 
 const Allocator = std.mem.Allocator;
 pub const allocator = Allocator{
@@ -12,11 +15,6 @@ const allocator_vtable = Allocator.VTable{
     .free = GCAllocator.free,
 };
 
-extern fn GC_init() void;
-extern fn GC_deinit() void;
-extern fn GC_memalign(alignment: usize, num_bytes: usize) ?[*]u8;
-extern fn GC_free(pointer: [*]u8) void;
-
 const GCAllocator = struct {
     fn alloc(
         _: *anyopaque,
@@ -25,7 +23,9 @@ const GCAllocator = struct {
         return_address: usize,
     ) ?[*]u8 {
         _ = return_address;
-        return GC_memalign(@as(usize, 1) << @intCast(log2_align), len);
+        const alignment = @as(usize, 1) << @intCast(log2_align);
+        const address = gc.GC_memalign(alignment, len);
+        return @ptrCast(address);
     }
 
     fn resize(
@@ -48,16 +48,16 @@ const GCAllocator = struct {
     ) void {
         _ = log2_buf_align;
         _ = return_address;
-        GC_free(buf.ptr);
+        gc.GC_free(buf.ptr);
     }
 };
 
 export fn startProgram() void {
-    GC_init();
+    gc.GC_init();
 }
 
 export fn endProgram() noreturn {
-    GC_deinit();
+    gc.GC_deinit();
     std.process.exit(0);
 }
 
