@@ -85,6 +85,8 @@ pub fn compile(this: *Compiler) !void {
     try this.compileProgram();
     llvm.LLVMDumpModule(this.module);
     try llvmCall(llvm.LLVMVerifyModule(this.module, llvm.LLVMReturnStatusAction, &this.llvm_error));
+    const options = llvm.LLVMCreatePassBuilderOptions();
+    try this.llvmErrorCall(llvm.LLVMRunPasses(this.module, "default<O3>", machine, options));
     try llvmCall(llvm.LLVMTargetMachineEmitToFile(
         machine,
         this.module,
@@ -133,7 +135,7 @@ fn getDefaultTargetMachine(this: *Compiler) !llvm.LLVMTargetMachineRef {
         target_triple,
         cpu,
         features,
-        llvm.LLVMCodeGenLevelDefault,
+        llvm.LLVMCodeGenLevelAggressive,
         llvm.LLVMRelocDefault,
         llvm.LLVMCodeModelDefault,
     );
@@ -1300,6 +1302,13 @@ fn ptrType(this: *Compiler) Type {
 
 fn llvmCall(result: c_int) !void {
     if (result != 0) {
+        return Error.llvm_error;
+    }
+}
+
+fn llvmErrorCall(this: *Compiler, result: llvm.LLVMErrorRef) !void {
+    if (result != null) {
+        this.llvm_error = llvm.LLVMGetErrorMessage(result);
         return Error.llvm_error;
     }
 }

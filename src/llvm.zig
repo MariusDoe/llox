@@ -4,6 +4,7 @@ pub const llvm = @cImport({
     @cInclude("llvm-c/Target.h");
     @cInclude("llvm-c/TargetMachine.h");
     @cInclude("llvm-c/Analysis.h");
+    @cInclude("llvm-c/Transforms/PassBuilder.h");
 });
 
 pub const llvm19 = struct {
