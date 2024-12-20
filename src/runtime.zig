@@ -1,7 +1,65 @@
 const std = @import("std");
 const layout = @import("layout.zig");
 
-const allocator = std.heap.c_allocator;
+const Allocator = std.mem.Allocator;
+pub const allocator = Allocator{
+    .ptr = undefined,
+    .vtable = &allocator_vtable,
+};
+const allocator_vtable = Allocator.VTable{
+    .alloc = GCAllocator.alloc,
+    .resize = GCAllocator.resize,
+    .free = GCAllocator.free,
+};
+
+extern fn GC_init() void;
+extern fn GC_deinit() void;
+extern fn GC_memalign(alignment: usize, num_bytes: usize) ?[*]u8;
+extern fn GC_free(pointer: [*]u8) void;
+
+const GCAllocator = struct {
+    fn alloc(
+        _: *anyopaque,
+        len: usize,
+        log2_align: u8,
+        return_address: usize,
+    ) ?[*]u8 {
+        _ = return_address;
+        return GC_memalign(@as(usize, 1) << @intCast(log2_align), len);
+    }
+
+    fn resize(
+        _: *anyopaque,
+        buf: []u8,
+        log2_buf_align: u8,
+        new_len: usize,
+        return_address: usize,
+    ) bool {
+        _ = log2_buf_align;
+        _ = return_address;
+        return new_len <= buf.len;
+    }
+
+    fn free(
+        _: *anyopaque,
+        buf: []u8,
+        log2_buf_align: u8,
+        return_address: usize,
+    ) void {
+        _ = log2_buf_align;
+        _ = return_address;
+        GC_free(buf.ptr);
+    }
+};
+
+export fn startProgram() void {
+    GC_init();
+}
+
+export fn endProgram() noreturn {
+    GC_deinit();
+    std.process.exit(0);
+}
 
 export fn fail(reason: [*c]const u8) noreturn {
     std.io.getStdErr().writer().print("{s}", .{reason}) catch {};
@@ -144,9 +202,9 @@ export fn setProperty(object: *layout.Object, property: usize, value: layout.Dyn
     object.properties.put(allocator, property, value) catch fail("failed to allocate memory while setting a property\n");
 }
 
-export fn alloc(num_bytes: usize) *opaque {} {
+export fn alloc(num_bytes: usize) [*]u8 {
     const slice = allocator.alignedAlloc(u8, layout.word_size, num_bytes) catch fail("failed to allocate memory");
-    return @ptrCast(slice.ptr);
+    return slice.ptr;
 }
 
 export fn setIndex(array: *layout.Array, index: usize, value: layout.Dyn) void {

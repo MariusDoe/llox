@@ -1,6 +1,12 @@
 .{
     .name = "llox",
     .version = "0.0.0",
+    .dependencies = .{
+        .bdwgc = .{
+            .url = "https://github.com/ivmai/bdwgc/archive/437c08c24537cde1fd54795782f94a575ce5ca87.zip",
+            .hash = "1220eb584c0976220451f70d54b1fa4bb19a13fad7a5c8c91aa59fc74a5529b0b195",
+        },
+    },
     .paths = .{
         "build.zig",
         "build.zig.zon",

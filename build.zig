@@ -1,6 +1,7 @@
 const std = @import("std");
+const layout = @import("src/layout.zig");
 
-pub fn build(b: *std.Build) void {
+pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
@@ -24,6 +25,17 @@ pub fn build(b: *std.Build) void {
     exe.linkLibrary(llvm19);
     exe.linkSystemLibrary2("LLVM", .{ .needed = true });
     exe.linkSystemLibrary2("c", .{ .needed = true });
+
+    const gc_flags: []const u8 = try std.fmt.allocPrint(b.allocator, "-DPOINTER_MASK={} -DDONT_USE_ATEXIT", .{layout.address_mask});
+    defer b.allocator.free(gc_flags);
+    const bdwgc = b.dependency("bdwgc", .{
+        .CFLAGS_EXTRA = gc_flags,
+        .BUILD_SHARED_LIBS = false,
+        .enable_threads = false,
+        .install_headers = false,
+    });
+    const gc = bdwgc.artifact("gc");
+    b.installArtifact(gc);
 
     const runtime = b.addStaticLibrary(.{
         .name = "llox_runtime",

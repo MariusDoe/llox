@@ -24,7 +24,8 @@ empty_constructor: Value,
 const Externals = struct {
     double_to_int: ExternalFunction = .{},
     alloc: ExternalFunction = .{},
-    exit: ExternalFunction = .{},
+    start_program: ExternalFunction = .{},
+    end_program: ExternalFunction = .{},
     print: ExternalFunction = .{},
     allocate_object: ExternalFunction = .{},
     get_property: ExternalFunction = .{},
@@ -101,11 +102,11 @@ fn declareExternalFunction(this: *Compiler, name: [:0]const u8, return_type: Typ
 }
 
 fn addExternalFunctions(this: *Compiler) void {
-    const i32_type = llvm.LLVMInt32TypeInContext(this.llvm_context);
     const void_type = llvm.LLVMVoidTypeInContext(this.llvm_context);
     this.externals.double_to_int = this.declareExternalFunction("llvm.fptoui.sat.i64.f64", this.intType(), &[_]Type{this.doubleType()});
     this.externals.alloc = this.declareExternalFunction("alloc", this.ptrType(), &[_]Type{this.intType()});
-    this.externals.exit = this.declareExternalFunction("exit", void_type, &[_]Type{i32_type});
+    this.externals.start_program = this.declareExternalFunction("startProgram", void_type, &[_]Type{});
+    this.externals.end_program = this.declareExternalFunction("endProgram", void_type, &[_]Type{});
     this.externals.print = this.declareExternalFunction("print", void_type, &[_]Type{this.intType()});
     this.externals.allocate_object = this.declareExternalFunction("allocateObject", this.ptrType(), &[_]Type{this.ptrType()});
     this.externals.get_property = this.declareExternalFunction("getProperty", this.intType(), &[_]Type{ this.ptrType(), this.intType() });
@@ -140,14 +141,10 @@ fn getDefaultTargetMachine(this: *Compiler) !llvm.LLVMTargetMachineRef {
 
 fn compileProgram(this: *Compiler) !void {
     try this.addMainFunction();
+    _ = this.callExternal(this.externals.start_program, &.{});
     try this.compileStatements(this.mir.program);
-    this.callExit(0);
-    _ = llvm.LLVMBuildRet(this.builder, llvm.LLVMConstInt(llvm.LLVMInt32TypeInContext(this.llvm_context), 0, llvm_false));
-}
-
-fn callExit(this: *Compiler, code: usize) void {
-    const int_type = llvm.LLVMInt32TypeInContext(this.llvm_context);
-    _ = this.callExternal(this.externals.exit, &[_]Value{llvm.LLVMConstInt(int_type, code, llvm_false)});
+    _ = this.callExternal(this.externals.end_program, &.{});
+    _ = llvm.LLVMBuildUnreachable(this.builder);
 }
 
 fn addMainFunction(this: *Compiler) !void {
