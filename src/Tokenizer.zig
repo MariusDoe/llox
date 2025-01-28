@@ -147,12 +147,20 @@ fn parseSingleCharacterOperator(this: *Tokenizer) ?Token {
 
 fn parseWord(this: *Tokenizer) ?Token {
     const start = this.index;
-    if (!std.ascii.isAlphabetic(this.currentCharacter() orelse return null)) {
+    if (!isWordStartCharacter(this.currentCharacter() orelse return null)) {
         return null;
     }
-    this.parseWhile(std.ascii.isAlphanumeric);
+    this.parseWhile(isWordCharacter);
     const kind = keywords.get(this.source.content[start..this.index]) orelse .identifier;
     return .{ .kind = kind, .span = this.spanFrom(start) };
+}
+
+fn isWordStartCharacter(c: u8) bool {
+    return std.ascii.isAlphabetic(c) or c == '_';
+}
+
+fn isWordCharacter(c: u8) bool {
+    return std.ascii.isAlphanumeric(c) or c == '_';
 }
 
 fn emptySpan(this: Tokenizer) Span {
