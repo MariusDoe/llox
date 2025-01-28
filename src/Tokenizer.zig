@@ -70,8 +70,11 @@ fn skipWhitespace(this: *Tokenizer) void {
         if (current == '/' and this.nextCharacter() == '/') {
             // comment
             this.index += 2;
-            while (this.currentCharacter() != '\n') {
+            while (this.currentCharacter()) |comment| {
                 this.index += 1;
+                if (comment == '\n') {
+                    break;
+                }
             }
             continue;
         }
