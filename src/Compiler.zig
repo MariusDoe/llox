@@ -179,7 +179,8 @@ fn compileDeclareSymbol(this: *Compiler, ref: MIR.SymbolRef) !void {
         .variable => |_| this.compileDeclareVariable(ref, symbol.flags),
         .function => |function| try this.compileDeclareFunction(function, ref, symbol.flags),
         .class => |class| try this.compileDeclareClass(class, ref, symbol.flags),
-        .method_class => |method_class| this.compileDeclareMethodClass(method_class, ref, symbol.flags),
+        .method_class => |context_derivative| this.compileDeclareMethodClass(context_derivative, ref, symbol.flags),
+        .function_closure => |context_derivative| this.compileDeclareFunctionClosure(context_derivative, ref, symbol.flags),
         .builtin => |builtin| try this.compileDeclareBuiltin(builtin, ref, symbol.flags),
         .upvalue => unreachable,
         .context => unreachable,
@@ -368,12 +369,16 @@ fn classNames(this: *Compiler, name: Span) !Value {
     return this.addConstant(array);
 }
 
-fn compileDeclareMethodClass(this: *Compiler, method_class: MIR.MethodClass, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags) void {
-    const method_context = this.loadSymbol(method_class.context, this.ptrType());
+fn compileDeclareMethodClass(this: *Compiler, context_derivative: MIR.ContextDerivative, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags) void {
+    const method_context = this.loadSymbol(context_derivative.context, this.ptrType());
     const class = this.loadPtrField(method_context, layout.MethodClosure, "class");
     this.defineSymbol(symbol, flags, this.fromAddress(class, layout.class_heap_tag));
 }
 
+fn compileDeclareFunctionClosure(this: *Compiler, context_derivative: MIR.ContextDerivative, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags) void {
+    const function_context = this.loadSymbol(context_derivative.context, this.ptrType());
+    this.defineSymbol(symbol, flags, this.fromAddress(function_context, layout.closure_heap_tag));
+}
 fn compileDeclareBuiltin(this: *Compiler, builtin: MIR.Builtin, symbol: MIR.SymbolRef, flags: MIR.SymbolFlags) !void {
     const start_block = this.currentBlock();
     const name, const parameters = switch (builtin) {

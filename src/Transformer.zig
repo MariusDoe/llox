@@ -193,7 +193,10 @@ fn transformFunctionOrMethod(this: *Transformer, function: AST.Function, contain
             .flags = MIR.SymbolFlags.initEmpty(),
         }, class.name);
     } else {
-        try this.bindIdentifier(function.name, optional_context);
+        _ = try this.addAndDeclareSymbol(function.name, .{
+            .kind = .{ .function_closure = .{ .context = context } },
+            .flags = MIR.SymbolFlags.initEmpty(),
+        }, function.name);
     }
     var parameters_iter = this.ast.parameters.iterate(function.parameters);
     var parameters = this.mir.symbols.newListBuilder();
@@ -767,6 +770,7 @@ fn ensureNoShadowing(this: Transformer, symbols: Scope.Symbols, name: []const u8
         .upvalue => return,
         .context => return,
         .method_class => return,
+        .function_closure => return,
         .builtin => return,
     };
     try this.ast.source.printMessage(span, "cannot shadow an existing declaration in the same scope", .{});

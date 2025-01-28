@@ -70,7 +70,8 @@ pub const SymbolKind = union(enum) {
     class: ClassRef,
     upvalue: Upvalue,
     context: void,
-    method_class: MethodClass,
+    method_class: ContextDerivative,
+    function_closure: ContextDerivative,
     builtin: Builtin,
 };
 
@@ -82,7 +83,7 @@ pub const Upvalue = struct {
     original: SymbolRef,
 };
 
-pub const MethodClass = struct {
+pub const ContextDerivative = struct {
     context: SymbolRef,
 };
 
