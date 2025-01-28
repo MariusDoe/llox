@@ -223,6 +223,7 @@ pub const StatementKind = union(enum) {
     stmt_while: While,
     stmt_return: Return,
     stmt_print: Unary,
+    stmt_empty: void,
     stmt_block: Block,
     stmt_expression: ExpressionRef,
 };

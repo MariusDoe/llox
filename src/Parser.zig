@@ -150,6 +150,7 @@ fn parseVariable(this: *Parser) !AST.Statement {
 
 fn parseStatement(this: *Parser) anyerror!AST.Statement {
     return switch (try this.peekKind()) {
+        .punct_semicolon => try this.parseEmptyStatement(),
         .brace_open => try this.parseBlockStatement(),
         .keyword_for => try this.parseFor(),
         .keyword_if => try this.parseIf(),
@@ -157,6 +158,14 @@ fn parseStatement(this: *Parser) anyerror!AST.Statement {
         .keyword_return => try this.parseReturn(),
         .keyword_while => try this.parseWhile(),
         else => this.parseExpressionStatement(),
+    };
+}
+
+fn parseEmptyStatement(this: *Parser) !AST.Statement {
+    const semicolon = try this.expect(.punct_semicolon);
+    return .{
+        .kind = .{ .stmt_empty = {} },
+        .span = semicolon.span,
     };
 }
 

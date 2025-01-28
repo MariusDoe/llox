@@ -115,6 +115,7 @@ fn transformStatementIntoCurrentList(this: *Transformer, statement: AST.Statemen
         .decl_class => |class| try this.transformClass(class, statement.span),
         .decl_function => |function| try this.transformFunction(function, statement.span),
         .decl_variable => |variable| try this.transformVariable(variable, statement.span),
+        .stmt_empty => {},
         .stmt_if => |if_statement| try this.transformIf(if_statement, statement.span),
         .stmt_for => |for_statement| try this.transformFor(for_statement, statement.span),
         .stmt_while => |while_statement| try this.transformWhile(while_statement, statement.span),
